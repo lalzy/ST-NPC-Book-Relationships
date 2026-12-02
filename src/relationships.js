@@ -1,9 +1,10 @@
 // NPC Book — Relationships: pure logic (no DOM / no SillyTavern imports), moved from NPC Book. Testable in Node.
 // Relationships: who an NPC knows and how they feel about them.
 //
-//   relationship = { to, type, attitude, note, origin? }
-//   to       = an NPC id, or "user" (the persona, whoever it is)
-//   origin   = what it was when this chat's instance was created ({type, attitude, note}); absent = new in this chat
+//   relationship = { to, type, attitude, disposition?, note, origin? }
+//   to          = an NPC id, or "user" (the persona, whoever it is)
+//   disposition = 0-100, used instead of attitude while disposition mode is on (absent = the start value)
+//   origin      = what it was when this chat's instance was created ({type, attitude, disposition?, note}); absent = new in this chat
 //
 // A template holds the starting relationships; an instance copies them (with origin) and only the copy changes.
 
@@ -14,17 +15,69 @@ const USER_WORDS = ['user', 'you', 'persona', 'player'];
 
 /** Copy a template's relationships into a new instance, remembering where each one started. */
 export function relationshipsForInstance(list) {
-    return (Array.isArray(list) ? list : []).filter(r => r?.to).map(r => ({
-        to: r.to, type: String(r.type ?? ''), attitude: String(r.attitude ?? ''), note: String(r.note ?? ''),
-        origin: { type: String(r.type ?? ''), attitude: String(r.attitude ?? ''), note: String(r.note ?? '') },
-    }));
+    return (Array.isArray(list) ? list : []).filter(r => r?.to).map((r) => {
+        const base = { type: String(r.type ?? ''), attitude: String(r.attitude ?? ''), note: String(r.note ?? '') };
+        if (Number.isFinite(r.disposition)) base.disposition = r.disposition;
+        return { to: r.to, ...base, origin: { ...base } };
+    });
 }
 
 /** How a relationship differs from where it started in this chat: 'new' | 'changed' | ''. */
 export function relationshipDrift(r) {
     if (!r?.origin) return 'new';
     const o = r.origin;
-    return (o.type !== r.type || o.attitude !== r.attitude || o.note !== r.note) ? 'changed' : '';
+    return (o.type !== r.type || o.attitude !== r.attitude || o.note !== r.note || o.disposition !== r.disposition) ? 'changed' : '';
+}
+
+export const DISPOSITION_MIN = 0;
+export const DISPOSITION_MAX = 100;
+
+/** A disposition kept whole and inside 0-100. */
+export function clampDisposition(n) {
+    return Math.min(DISPOSITION_MAX, Math.max(DISPOSITION_MIN, Math.round(Number(n) || 0)));
+}
+
+/**
+ * The disposition levels from settings, one per line: "<from>: <label>" ("45: Neutral"; "45 Neutral" works too).
+ * Each level runs from its number up to the next level's. Returns [{ min, label }] sorted low → high.
+ */
+export function parseDispositionLevels(lines) {
+    const out = [];
+    for (const line of Array.isArray(lines) ? lines : []) {
+        const m = String(line ?? '').match(/^\s*(-?\d+)\s*[:=-]?\s*(.+?)\s*$/);
+        if (m) out.push({ min: clampDisposition(m[1]), label: m[2] });
+    }
+    return out.sort((a, b) => a.min - b.min);
+}
+
+/** The level label a disposition falls in (the lowest level when it is below all of them). */
+export function dispositionLabel(value, levels) {
+    if (!levels?.length) return '';
+    const v = clampDisposition(value);
+    let hit = levels[0];
+    for (const l of levels) if (v >= l.min) hit = l;
+    return hit.label;
+}
+
+/** A relationship's disposition: its own, else the start value. */
+export function dispositionOf(r, start = 50) {
+    return Number.isFinite(r?.disposition) ? r.disposition : clampDisposition(start);
+}
+
+/**
+ * How a relationship's feeling is shown and sent: its attitude, or with disposition mode on ({ levels, start }) the
+ * label of its disposition level.
+ */
+export function relationshipFeeling(r, disposition = null) {
+    if (!disposition) return String(r?.attitude ?? '');
+    return dispositionLabel(dispositionOf(r, disposition.start), disposition.levels);
+}
+
+/** A disposition the model or a greeting wrote: 5, -5, "+5", "-5" → a number, else undefined. */
+function readDisposition(v) {
+    if (v === undefined || v === null || String(v).trim() === '') return undefined;
+    const n = Number(String(v).trim().replace(/^\+/, ''));
+    return Number.isFinite(n) ? n : NaN;
 }
 
 /**
@@ -41,6 +94,8 @@ export function normalizeRelationshipChanges(raw) {
         if (!v || typeof v !== 'object') return;
         const c = { ref };
         for (const k of ['type', 'attitude', 'note']) if (v[k] !== undefined && v[k] !== null && String(v[k]).trim() !== '') c[k] = String(v[k]).trim();
+        const d = readDisposition(v.disposition);
+        if (d !== undefined) c.disposition = d;
         if (c.type === undefined && v.relation !== undefined) c.type = String(v.relation).trim();
         if (c.attitude === undefined && v.feeling !== undefined) c.attitude = String(v.feeling).trim();
         out.push(c);
@@ -79,9 +134,11 @@ export function pickListed(value, list) {
  * Apply changes to a relationship list (returns a new list). "type" and "attitude" must come from the settings lists:
  * a value that is not on its list is ignored (and reported in `rejected`), so wording cannot drift
  * ("Friend" → "Good friends" → "became friends with…"). A new relationship needs a listed type.
+ * With `disposition` ({ start, set }) the disposition replaces the attitude: "attitude" is ignored and "disposition" is
+ * points added to the current value (or, with `set`, the value itself, as a greeting writes it), kept within 0-100.
  * Returns { list, changed: [to], rejected: ["to: field \"value\""] }.
  */
-export function applyRelationshipChanges(list, changes, { attitudes = [], types = [], resolve = (r) => r, self = '' } = {}) {
+export function applyRelationshipChanges(list, changes, { attitudes = [], types = [], resolve = (r) => r, self = '', disposition = null } = {}) {
     const cur = (Array.isArray(list) ? list : []).map(r => ({ ...r }));
     const changed = [];
     const rejected = [];
@@ -91,14 +148,21 @@ export function applyRelationshipChanges(list, changes, { attitudes = [], types 
         const at = cur.findIndex(r => r.to === to);
         if (c.remove) { if (at >= 0) { cur.splice(at, 1); changed.push(to); } continue; }
         const type = c.type !== undefined ? pickListed(c.type, types) : undefined;
-        const attitude = c.attitude !== undefined ? pickListed(c.attitude, attitudes) : undefined;
+        const attitude = c.attitude !== undefined && !disposition ? pickListed(c.attitude, attitudes) : undefined;
+        const points = c.disposition !== undefined && disposition && Number.isFinite(c.disposition) ? c.disposition : undefined;
         if (type === null) rejected.push(`${to}: type "${c.type}"`);
         if (attitude === null) rejected.push(`${to}: attitude "${c.attitude}"`);
+        if (c.attitude !== undefined && disposition) rejected.push(`${to}: attitude "${c.attitude}" (disposition mode)`);
+        if (c.disposition !== undefined && points === undefined) rejected.push(`${to}: disposition "${c.disposition}"`);
         if (at < 0 && !type) { if (type === undefined) rejected.push(`${to}: new relationship without a type`); continue; }
         const r = at >= 0 ? cur[at] : { to, type: '', attitude: '', note: '' };
         let touched = false;
         if (type) { r.type = type; touched = true; }
         if (attitude) { r.attitude = attitude; touched = true; }
+        if (points !== undefined) {
+            r.disposition = clampDisposition(disposition.set ? points : dispositionOf(r, disposition.start) + points);
+            touched = true;
+        }
         if (c.note !== undefined) { r.note = c.note; touched = true; }
         if (!touched) continue;
         if (at < 0) cur.push(r);
@@ -139,11 +203,13 @@ export function reverseRelationshipType(type, lines) {
 
 /**
  * The reverse entry for "both directions": `to` gets a relationship back to `from` (created once, never overwritten),
- * with the paired type from the settings list (Employer → Employee) and the same attitude.
+ * with the paired type from the settings list (Employer → Employee) and the same attitude and disposition.
  */
 export function mirrorRelationship(targetList, from, rel, typeLines = []) {
     const list = Array.isArray(targetList) ? targetList.map(r => ({ ...r })) : [];
     if (!from || list.some(r => r.to === from)) return { list, added: false };
-    list.push({ to: from, type: reverseRelationshipType(rel?.type ?? '', typeLines), attitude: String(rel?.attitude ?? ''), note: '' });
+    const back = { to: from, type: reverseRelationshipType(rel?.type ?? '', typeLines), attitude: String(rel?.attitude ?? ''), note: '' };
+    if (Number.isFinite(rel?.disposition)) back.disposition = rel.disposition;
+    list.push(back);
     return { list, added: true };
 }

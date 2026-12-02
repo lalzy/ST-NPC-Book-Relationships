@@ -4,8 +4,8 @@
 
 import { USER_REF, api, avatarHtml, closePopovers, ctx, esc, injectStyle, lib, openCard, openInstanceEditor, personaAvatar, storedRels } from './host.js';
 import { attitudeColor, buildRelationshipGraph, groupTree, layoutWeb } from './relationshipGraph.js';
-import { relationshipDrift, relationshipTypeNames } from './relationships.js';
-import { save, settings } from './settings.js';
+import { dispositionOf, relationshipDrift, relationshipFeeling, relationshipTypeNames } from './relationships.js';
+import { dispositionConfig, feelingNames, save, settings } from './settings.js';
 
 const VIEW_STYLE = `
 .npcb-relview{display:flex;flex-direction:column;gap:8px;text-align:left}
@@ -105,9 +105,12 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         applyView();
     };
     const box = $('<div class="npcb-relview"></div>');
-    const attitudes = () => settings().attitudes || [];
-    const color = (att) => attitudeColor(att, attitudes());
-    const label = (r, mutual) => `${esc(r.type || '—')}${mutual ? ' ⇄' : ''} · ${esc(r.attitude || '—')}`;
+    const disp = dispositionConfig();
+    const feelings = feelingNames();
+    const feeling = (r) => relationshipFeeling(r, disp);
+    const feelingText = (r) => (disp ? `${feeling(r)} (${dispositionOf(r, disp.start)})` : feeling(r));
+    const color = (r) => attitudeColor(feeling(r), feelings);
+    const label = (r, mutual) => `${esc(r.type || '—')}${mutual ? ' ⇄' : ''} · ${esc(feelingText(r) || '—')}`;
 
     const webHtml = (g) => {
         const L = layoutWeb(g, { w: 860, h: 520 });
@@ -115,13 +118,13 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         const pct = (n) => `left:${(n.x / L.w) * 100}%;top:${(n.y / L.h) * 100}%`;
         const lines = L.edges.map(e => {
             const a = at.get(e.from), b = at.get(e.to);
-            return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color(e.rel.attitude)}" stroke-width="2" vector-effect="non-scaling-stroke"${e.level === 2 ? ' stroke-dasharray="6 5" opacity=".75"' : ''}></line>`;
+            return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color(e.rel)}" stroke-width="2" vector-effect="non-scaling-stroke"${e.level === 2 ? ' stroke-dasharray="6 5" opacity=".75"' : ''}></line>`;
         }).join('');
         const labels = L.edges.map(e => {
             const a = at.get(e.from), b = at.get(e.to);
             const t = e.level === 1 ? 0.55 : 0.5;
             const m = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-            return `<div class="npcb-web-label ${e.level === 2 ? 'second' : ''}" style="${pct(m)}" title="${esc(e.rel.note || '')}"><span class="npcb-dot" style="background:${color(e.rel.attitude)}"></span>${label(e.rel, e.mutual)}</div>`;
+            return `<div class="npcb-web-label ${e.level === 2 ? 'second' : ''}" style="${pct(m)}" title="${esc(e.rel.note || '')}"><span class="npcb-dot" style="background:${color(e.rel)}"></span>${label(e.rel, e.mutual)}</div>`;
         }).join('');
         const nodes = L.nodes.map(n => {
             const p = src.person(n.id);
@@ -141,7 +144,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
             const badge = drift === 'new' ? 'new in this chat' : drift === 'changed' ? 'changed' : '';
             return `<div class="npcb-tree-row" data-id="${esc(r.to)}">${avatarHtml(p.card, p.name, 'npcb-ava-sm')}<b>${esc(p.name)}</b>
                 <span class="npcb-tree-chip">${esc(r.type || '—')}</span>
-                <span class="npcb-tree-att"><span class="npcb-dot" style="background:${color(r.attitude)}"></span>${esc(r.attitude || '—')}</span>
+                <span class="npcb-tree-att"><span class="npcb-dot" style="background:${color(r)}"></span>${esc(feelingText(r) || '—')}</span>
                 ${mutual ? '<span title="Both directions">⇄</span>' : ''}
                 ${p.sub ? `<small class="npcb-dim">${esc(p.sub)}</small>` : ''}
                 ${badge ? `<span class="npcb-rel-badge">${esc(badge)}</span>` : ''}
@@ -166,7 +169,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
                 ${seg('layout', [['web', '<i class="fa-solid fa-circle-nodes"></i> Web', st.layout === 'web'], ['tree', '<i class="fa-solid fa-sitemap"></i> Tree', st.layout === 'tree']])}
             </div>
             ${g.edges.length ? (st.layout === 'web' ? webHtml(g) : treeHtml(g)) : '<div class="npcb-empty">No relationships yet.</div>'}
-            <div class="npcb-relview-legend"><span>Attitude:</span>${attitudes().map(a => `<span><span class="npcb-dot" style="background:${color(a)}"></span> ${esc(a)}</span>`).join('')}
+            <div class="npcb-relview-legend"><span>${disp ? 'Disposition' : 'Attitude'}:</span>${feelings.map(a => `<span><span class="npcb-dot" style="background:${attitudeColor(a, feelings)}"></span> ${esc(a)}</span>`).join('')}
                 <span style="flex:1"></span><span>${st.layout === 'web' ? 'Solid: own · dashed: their links · green ring: in scene · Drag to move, scroll or pinch to zoom · ' : ''}Click someone to centre on them</span></div>`);
     };
 

@@ -1,0 +1,4 @@
+# 1.0.1
+- Added changelog.md
+- Added an optional disposition system (to replace how the NPC feel about each-other)
+- Added disposition bar (colored with icons) for NPCs.

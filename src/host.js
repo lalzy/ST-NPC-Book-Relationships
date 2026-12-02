@@ -13,5 +13,11 @@ export function relsOf(data, subject) {
     return Array.isArray(subject?.relationships) ? subject.relationships : [];
 }
 export const EXT_ID = 'relationships';
+
+/**
+ * Whether a chat character has a feeling toward you to show: they have a relationship with you, or their card is an NPC
+ * Library card. Characters from another library (e.g. a Bestiary's goblins and bandits) have none until they get one.
+ */
+export const feelsAboutYou = (inst, relToYou) => !!relToYou || api.libraryOf(inst?.instanceOf ?? inst?.id) === 'npcbook';
 /** Someone's relationships as stored (template or chat instance). */
 export const storedRels = (obj) => relsOf(obj?.ext?.[EXT_ID], obj);

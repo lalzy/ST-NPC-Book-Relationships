@@ -1,10 +1,10 @@
 // Relationship list editor, shared by the Library card (template) and the in-chat card (instance).
-// Rows: person, type, attitude, note, ⇄ both directions, delete. "Add relationship" opens an inline people picker
+// Rows: person, type, attitude (or, in disposition mode, the 0-100 disposition and its level), note, ⇄ both directions, delete. "Add relationship" opens an inline people picker
 // (inline, so it never closes the popover it lives in).
 
 import { USER_REF, avatarHtml, esc, injectStyle, normalize } from './host.js';
-import { relationshipDrift, relationshipTypeNames, reverseRelationshipType } from './relationships.js';
-import { settings } from './settings.js';
+import { clampDisposition, dispositionOf, relationshipDrift, relationshipFeeling, relationshipTypeNames, reverseRelationshipType } from './relationships.js';
+import { dispositionConfig, settings } from './settings.js';
 
 const EDITOR_STYLE = `
 .npcb-rel-list{display:flex;flex-direction:column;gap:6px}
@@ -15,6 +15,9 @@ const EDITOR_STYLE = `
 .npcb-rel-row .text_pole{margin:0}
 .npcb-rel-type{flex:1 1 110px;min-width:90px}
 .npcb-rel-att{flex:0 1 120px;min-width:100px}
+.npcb-rel-disp{display:flex;align-items:center;gap:6px;flex:0 1 170px;min-width:150px}
+.npcb-rel-disp input{width:4.5em;flex:0 0 auto}
+.npcb-rel-disp small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .npcb-rel-note{flex:3 1 200px;min-width:140px}
 .npcb-rel-btn{flex:0 0 auto;width:auto;margin:0;padding:4px 8px}
 .npcb-rel-mirror.on{outline:1px solid var(--SmartThemeQuoteColor,#90be6d)}
@@ -61,11 +64,16 @@ export function mountRelationships(host, list, { self = '', who, people, chat = 
         const p = who(r.to) || { name: r.to, sub: r.to };
         const drift = chat ? relationshipDrift(r) : '';
         const badge = drift === 'new' ? 'new in this chat' : drift === 'changed' ? 'changed' : '';
-        const was = chat && drift === 'changed' ? `Started as: ${[r.origin.type, r.origin.attitude].filter(Boolean).join(' · ') || '—'}${r.origin.note ? ` — ${r.origin.note}` : ''}` : '';
+        const disp = dispositionConfig();
+        const startFeeling = chat && drift === 'changed' ? (disp ? `${relationshipFeeling(r.origin, disp)} (${dispositionOf(r.origin, disp.start)})` : r.origin.attitude) : '';
+        const was = chat && drift === 'changed' ? `Started as: ${[r.origin.type, startFeeling].filter(Boolean).join(' · ') || '—'}${r.origin.note ? ` — ${r.origin.note}` : ''}` : '';
+        const feeling = disp
+            ? `<div class="npcb-rel-disp" title="Disposition, 0 (worst) to 100 (best)"><input type="number" min="0" max="100" step="1" class="text_pole npcb-rel-dispval" value="${dispositionOf(r, disp.start)}" aria-label="Disposition"><small class="npcb-dim npcb-rel-displabel">${esc(relationshipFeeling(r, disp))}</small></div>`
+            : `<select class="text_pole npcb-rel-att" aria-label="Attitude">${attOptions(r.attitude || '')}</select>`;
         return `<div class="npcb-rel-row" data-i="${i}">
             <div class="npcb-rel-who">${avatarHtml(p.card, p.name, 'npcb-ava-sm')}<div style="min-width:0"><b>${esc(p.name)}</b><br><small class="npcb-dim">${esc(p.sub || '')}</small></div>${badge ? `<span class="npcb-rel-badge">${esc(badge)}</span>` : ''}</div>
             <select class="text_pole npcb-rel-type" aria-label="Relationship type">${listOptions(types(), r.type || '')}</select>
-            <select class="text_pole npcb-rel-att" aria-label="Attitude">${attOptions(r.attitude || '')}</select>
+            ${feeling}
             <input class="text_pole npcb-rel-note" value="${esc(r.note || '')}" placeholder="note (optional, sent to the LLM)" aria-label="Note">
             ${r.to !== USER_REF ? `<div class="menu_button npcb-rel-btn npcb-rel-mirror ${r.mirror ? 'on' : ''}" title="${esc(mirrorTitle(p.name, r.type))}"><i class="fa-solid fa-right-left"></i></div>` : ''}
             <div class="menu_button npcb-rel-btn npcb-rel-del" title="Remove relationship"><i class="fa-solid fa-trash-can"></i></div>
@@ -102,7 +110,10 @@ export function mountRelationships(host, list, { self = '', who, people, chat = 
     });
     host.on('click.rel', '.npcb-rel-pick', (e) => {
         const def = attitudes().includes('Neutral') ? 'Neutral' : (attitudes()[0] ?? '');
-        list.push({ to: String($(e.currentTarget).data('id')), type: '', attitude: def, note: '' });
+        const rel = { to: String($(e.currentTarget).data('id')), type: '', attitude: def, note: '' };
+        const disp = dispositionConfig();
+        if (disp) rel.disposition = clampDisposition(disp.start);
+        list.push(rel);
         st.picking = false;
         draw(); changed();
         host.find('.npcb-rel-row').last().find('.npcb-rel-type').trigger('focus');
@@ -115,6 +126,14 @@ export function mountRelationships(host, list, { self = '', who, people, chat = 
         changed();
     });
     host.on('change.rel', '.npcb-rel-att', (e) => { const r = at(e.target); if (r) { r.attitude = String(e.target.value); changed(); } });
+    host.on('input.rel', '.npcb-rel-dispval', (e) => {
+        const r = at(e.target);
+        if (!r || String(e.target.value).trim() === '') return;
+        r.disposition = clampDisposition(e.target.value);
+        $(e.target).siblings('.npcb-rel-displabel').text(relationshipFeeling(r, dispositionConfig()));
+        changed();
+    });
+    host.on('change.rel', '.npcb-rel-dispval', (e) => { const r = at(e.target); if (r) e.target.value = dispositionOf(r, dispositionConfig()?.start); });
     host.on('input.rel', '.npcb-rel-note', (e) => { const r = at(e.target); if (r) { r.note = String(e.target.value).trim(); changed(); } });
     host.on('click.rel', '.npcb-rel-mirror', (e) => { const r = at(e.target); if (r) { r.mirror = !r.mirror; $(e.currentTarget).toggleClass('on', r.mirror); } });
     host.on('click.rel', '.npcb-rel-del', (e) => { const i = Number($(e.target).closest('.npcb-rel-row').data('i')); list.splice(i, 1); draw(); changed(); });
