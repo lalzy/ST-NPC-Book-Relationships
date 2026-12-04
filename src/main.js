@@ -6,7 +6,7 @@ import { EXT_ID, USER_REF, api, clone, ctx, feelsAboutYou, indent, lib, relsOf, 
 import { chatPeople, libraryPeople, whoInChat, whoInLibrary } from './people.js';
 import { cleanRelationships, mountRelationships } from './relationshipEditor.js';
 import { openRelationshipView } from './relationshipView.js';
-import { applyRelationshipChanges, mirrorRelationship, normalizeRelationshipChanges, relationshipFeeling, relationshipTypeNames, relationshipsForInstance, resolveRelationshipTarget } from './relationships.js';
+import { applyRelationshipChanges, dispositionOf, mirrorRelationship, normalizeRelationshipChanges, relationshipFeeling, relationshipTypeNames, relationshipsForInstance, resolveRelationshipTarget } from './relationships.js';
 import { activeRule, dispositionConfig, mountSettings, settings } from './settings.js';
 import { dispositionBarHtml } from './dispositionBar.js';
 import { renderUserTab } from './userTab.js';
@@ -23,7 +23,30 @@ const headBar = (inst, list) => {
 
 const dispositionNames = () => (dispositionConfig()?.levels || []).map(l => l.label).join(', ');
 
+/**
+ * The public API other extensions read (window.NPCBookRelationships): how a chat character feels about someone.
+ *   dispositionOn()            true while disposition mode is on
+ *   disposition(of, toward)    0-100: how `of` (a chat NPC's id) feels about `toward` (an NPC id or "user"); null when
+ *                              disposition mode is off or `of` has no relationship with them
+ */
+export function publicApi() {
+    const relOf = (of, toward) => {
+        const inst = api.getChatScene()?.instances?.[of];
+        return inst ? (storedRels(inst) || []).find(r => r?.to === toward) || null : null;
+    };
+    return {
+        apiVersion: 1,
+        dispositionOn: () => !!dispositionConfig(),
+        disposition(of, toward) {
+            const disp = dispositionConfig();
+            const r = disp && of && toward ? relOf(String(of), String(toward)) : null;
+            return r ? dispositionOf(r, disp.start) : null;
+        },
+    };
+}
+
 export async function register() {
+    window.NPCBookRelationships = publicApi();
     api.registerExtension({
         id: EXT_ID,
         label: 'Relationships',
