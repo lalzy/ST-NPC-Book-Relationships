@@ -8,7 +8,7 @@
 //
 // A template holds the starting relationships; an instance copies them (with origin) and only the copy changes.
 
-import { cleanId, normalize, pickEnum } from './text.js';
+import { cleanId, normalize, pickEnum } from './host.js';
 
 export const USER_REF = 'user';
 const USER_WORDS = ['user', 'you', 'persona', 'player'];

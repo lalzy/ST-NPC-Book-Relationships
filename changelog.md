@@ -1,3 +1,8 @@
+# 1.0.3
+- Fixing leftover code
+- fixing unit tests
+- Balance changes to core ruleset
+
 # 1.0.2
 - API change update. Exposed Disposition hook
 
