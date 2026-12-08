@@ -1,0 +1,8 @@
+{
+  "name": "npcbook-relationships",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import ./tests/setup-npcbook.mjs --test tests/engine/*.test.mjs"
+  }
+}
