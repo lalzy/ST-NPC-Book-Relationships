@@ -1,7 +1,7 @@
 // The relationship graph and its layouts (src/relationshipGraph.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRelationshipGraph, layoutWeb, groupTree, attitudeColor } from '../../src/relationshipGraph.js';
+import { buildRelationshipGraph, buildFullRelationshipWeb, layoutWeb, layoutForceWeb, groupTree, attitudeColor } from '../../src/relationshipGraph.js';
 
 const rels = {
     root: [{ to: 'a', type: 'Friend' }, { to: 'b', type: 'Rival' }, { to: 'a', type: 'dup' }, { to: 'root' }, {}],
@@ -52,4 +52,34 @@ test('attitudeColor: worst → best along the scale; unknown grey; a one-item li
     assert.equal(attitudeColor('Loves', list), '#c77dff');
     assert.equal(attitudeColor('Meh', list), '#8a8f9c');
     assert.equal(attitudeColor('Only', ['Only']), '#90be6d');
+});
+
+test('buildFullRelationshipWeb: traverses full web, keeps both directions as dual edges, includes cross-edges and incoming links for user', () => {
+    const family = {
+        mother: [{ to: 'daughter', attitude: 'Loves' }, { to: 'father', attitude: 'Warm' }],
+        daughter: [{ to: 'mother', attitude: 'Hates' }, { to: 'father', attitude: 'Warm' }],
+        father: [{ to: 'mother', attitude: 'Wary' }, { to: 'daughter', attitude: 'Protective' }, { to: 'user', type: 'Coworker' }],
+        user: [],
+    };
+    const allIds = Object.keys(family);
+    const full = buildFullRelationshipWeb('mother', { allIds, relsOf: id => family[id] || [] });
+    assert.deepEqual(full.nodes.map(n => n.id).sort(), ['daughter', 'father', 'mother', 'user']);
+    // Both directions between mother and daughter are preserved as separate dual edges
+    const md = full.edges.filter(e => (e.from === 'mother' && e.to === 'daughter') || (e.from === 'daughter' && e.to === 'mother'));
+    assert.equal(md.length, 2);
+    assert.ok(md.every(e => e.dual === true));
+    // Cross-edge father <-> daughter is included even when rooted at mother
+    assert.equal(full.edges.filter(e => e.from === 'father' && e.to === 'daughter').length, 1);
+    // One-way edge father -> user is marked dual: false
+    const fu = full.edges.find(e => e.from === 'father' && e.to === 'user');
+    assert.ok(fu && fu.dual === false);
+    // Rooted at user (who has no outgoing rels): traverses incoming edges!
+    const fromUser = buildFullRelationshipWeb('user', { allIds, relsOf: id => family[id] || [], maxDepth: 1 });
+    assert.deepEqual(fromUser.nodes.map(n => n.id).sort(), ['father', 'user']);
+    // Force layout places every node inside the box
+    const laid = layoutForceWeb(full, { w: 900, h: 560 });
+    for (const n of laid.nodes) {
+        assert.ok(Number.isFinite(n.x) && n.x >= 0 && n.x <= 900, n.id);
+        assert.ok(Number.isFinite(n.y) && n.y >= 0 && n.y <= 560, n.id);
+    }
 });

@@ -1,81 +1,149 @@
-// Relationship view: a popup showing the relationships around one person, as a Web (radial) or a Tree (grouped list).
-// Opened from the relationship tab of the Library card (starting relationships) or the in-chat card (this chat's copy).
-// Click a person to centre the view on them; Back returns; "Open card" opens the centred person's card.
+// Relationship view: a popup showing relationships as a Full Directional Web (force-directed, dual curved arrows,
+// multi-hop cross-edges, draggable nodes + inspector) or a redesigned Tree (hero card, breadcrumbs, search/filters,
+// disposition bars, asymmetric mutual readouts, collapsible branches & depth-2 sub-trees).
+// Works for any NPC AND for You ("user", mirroring how everyone feels about you).
 
 import { USER_REF, api, avatarHtml, closePopovers, ctx, esc, injectStyle, lib, openCard, openInstanceEditor, personaAvatar, storedRels } from './host.js';
-import { attitudeColor, buildRelationshipGraph, groupTree, layoutWeb } from './relationshipGraph.js';
+import { attitudeColor, buildFullRelationshipWeb, layoutForceWeb } from './relationshipGraph.js';
 import { dispositionOf, relationshipDrift, relationshipFeeling, relationshipTypeNames } from './relationships.js';
 import { dispositionConfig, feelingNames, save, settings } from './settings.js';
 
 const VIEW_STYLE = `
-.npcb-relview{display:flex;flex-direction:column;gap:8px;text-align:left}
-.npcb-relview-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.npcb-relview{display:flex;flex-direction:column;gap:10px;text-align:left}
+.npcb-relview-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--SmartThemeBorderColor,#3a3d46)}
 .npcb-relview-head .menu_button{width:auto;margin:0}
-.npcb-relview-seg{display:flex;border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-radius:6px;overflow:hidden}
-.npcb-relview-seg .menu_button{border:0;border-radius:0;opacity:.65}
-.npcb-relview-seg .menu_button.on{opacity:1;font-weight:600;background:var(--black30a,rgba(0,0,0,.3))}
-.npcb-web{position:relative;width:100%;aspect-ratio:860/520;min-height:320px;overflow:hidden;touch-action:none;cursor:grab;border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-radius:8px;user-select:none}
-.npcb-web.dragging{cursor:grabbing}
-.npcb-web-stage{position:absolute;inset:0;transform-origin:0 0}
-.npcb-web-zoom{position:absolute;right:8px;bottom:8px;display:flex;gap:4px;z-index:2}
-.npcb-web-zoom .menu_button{width:auto;margin:0;padding:4px 8px}
-.npcb-web svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.npcb-web-node{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;max-width:130px;text-align:center}
-.npcb-web-node .npcb-web-ava{border-radius:50%;padding:2px;border:2px solid var(--npcb-c,#8a8f9c);display:flex}
-/* Portraits are square: cut them to the circle inside the ring (clip-path too, so a theme's avatar radius cannot undo it). */
-.npcb-web-node .npcb-web-ava .npcb-ava{display:block;width:48px;height:48px;border-radius:50% !important;clip-path:circle(50%);object-fit:cover;overflow:hidden}
-/* No portrait: the initials fill the circle instead of shrinking. */
-.npcb-web-node .npcb-web-ava .npcb-ava-fallback{display:flex;align-items:center;justify-content:center;line-height:1;font-size:19px;font-weight:700}
-.npcb-web-node.inscene .npcb-web-ava{box-shadow:0 0 0 3px #90be6d}
-.npcb-web-node.root .npcb-web-ava .npcb-ava{width:64px;height:64px}
-.npcb-web-node.root .npcb-web-ava .npcb-ava-fallback{font-size:26px}
-.npcb-web-node.second{opacity:.8}
-.npcb-web-node b{font-size:.85em;line-height:1.1}
-.npcb-web-node small{opacity:.7;font-size:.72em}
-.npcb-web-label{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;padding:1px 7px;border-radius:10px;font-size:.75em;white-space:nowrap;background:var(--SmartThemeBlurTintColor,#1f2126);border:1px solid var(--SmartThemeBorderColor,#3a3d46);pointer-events:none}
-.npcb-web-label.second{opacity:.75;font-size:.7em}
+.npcb-relview-crumbs{display:flex;align-items:center;gap:5px;font-size:.82em;opacity:.85;flex-wrap:wrap}
+.npcb-relview-crumb{cursor:pointer;text-decoration:underline;opacity:.8}
+.npcb-relview-crumb:hover{opacity:1}
+.npcb-relview-crumb.cur{cursor:default;text-decoration:none;font-weight:700;opacity:1}
+.npcb-relview-seg{display:inline-flex;border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-radius:7px;overflow:hidden}
+.npcb-relview-seg .menu_button{border:0;border-radius:0;opacity:.65;padding:4px 9px;font-size:.82em}
+.npcb-relview-seg .menu_button.on{opacity:1;font-weight:600;background:var(--black30a,rgba(0,0,0,.35))}
 .npcb-dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:0 0 auto}
-.npcb-tree-group{font-size:.78em;text-transform:uppercase;letter-spacing:.05em;opacity:.7;margin:8px 0 2px}
-.npcb-tree-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 6px;border-radius:8px;cursor:pointer}
-.npcb-tree-row:hover{background:var(--black30a,rgba(0,0,0,.25))}
-.npcb-tree-kids{margin-left:22px;padding-left:10px;border-left:1px solid var(--SmartThemeBorderColor,#3a3d46)}
-.npcb-tree-chip{font-size:.78em;padding:1px 7px;border-radius:10px;border:1px solid var(--SmartThemeBorderColor,#3a3d46)}
-.npcb-tree-att{display:inline-flex;align-items:center;gap:4px;font-size:.8em}
-.npcb-tree-note{opacity:.7;font-size:.8em}
+
+/* Root hero card */
+.npcb-rv-hero{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;border:1px solid var(--SmartThemeBorderColor,#3a3d46);background:rgba(255,255,255,.03)}
+.npcb-rv-hero-who{display:flex;align-items:center;gap:10px;min-width:0}
+.npcb-rv-hero-stats{display:flex;align-items:center;gap:14px;font-size:.82em}
+.npcb-rv-stat{text-align:center;line-height:1.15}
+.npcb-rv-stat b{display:block;font-size:1.15em}
+.npcb-rv-stat small{opacity:.65;font-size:.85em}
+.npcb-rv-pill{display:inline-flex;align-items:center;gap:4px;font-size:.74em;padding:1px 7px;border-radius:999px;border:1px solid var(--SmartThemeBorderColor,#3a3d46);background:rgba(0,0,0,.2)}
+.npcb-rv-pill.inscene{border-color:rgba(144,190,109,.5);color:#90be6d;background:rgba(144,190,109,.12)}
+.npcb-rv-pill.asym{border-color:rgba(233,196,106,.5);color:#e9c46a;background:rgba(233,196,106,.12)}
+.npcb-rv-pill.drift-new{border-color:rgba(142,202,230,.5);color:#8ecae6;background:rgba(142,202,230,.12)}
+.npcb-rv-pill.drift-up{border-color:rgba(144,190,109,.5);color:#90be6d;background:rgba(144,190,109,.12)}
+.npcb-rv-pill.drift-down{border-color:rgba(239,71,111,.5);color:#ef476f;background:rgba(239,71,111,.12)}
+
+/* Tree toolbar & branches */
+.npcb-rt-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.npcb-rt-bar .text_pole{margin:0}
+.npcb-rt-search{flex:1 1 180px;min-width:140px}
+.npcb-rt-sort{width:auto}
+.npcb-rt-filters{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.npcb-rt-filters .menu_button{width:auto;margin:0;padding:4px 8px;font-size:.8em;opacity:.7}
+.npcb-rt-filters .menu_button.on{opacity:1;font-weight:600;outline:1px solid var(--SmartThemeQuoteColor,#8ecae6)}
+.npcb-rt-group-hd{display:flex;align-items:center;gap:8px;cursor:pointer;padding:4px 2px;user-select:none}
+.npcb-rt-group-hd .npcb-rt-gtitle{font-size:.78em;font-weight:700;text-transform:uppercase;letter-spacing:.05em;opacity:.75}
+.npcb-rt-group-hd .npcb-rt-gline{flex:1;height:1px;background:var(--SmartThemeBorderColor,#3a3d46);opacity:.6}
+.npcb-rt-branch{position:relative;padding-left:22px;display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.npcb-rt-branch::before{content:"";position:absolute;left:9px;top:0;bottom:18px;width:2px;background:var(--SmartThemeBorderColor,#3a3d46);border-radius:1px}
+.npcb-rt-node-wrap{position:relative}
+.npcb-rt-node-wrap::before{content:"";position:absolute;left:-13px;top:22px;width:13px;height:2px;background:var(--SmartThemeBorderColor,#3a3d46)}
+.npcb-rt-card{border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-left:3px solid var(--rt-c,#8a8f9c);border-radius:10px;padding:9px 11px;background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:6px}
+.npcb-rt-card:hover{border-color:var(--SmartThemeQuoteColor,#8ecae6);border-left-color:var(--rt-c,#8a8f9c)}
+.npcb-rt-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.npcb-rt-who{display:flex;align-items:flex-start;gap:9px;min-width:0;flex:1}
+.npcb-rt-who-txt{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.npcb-rt-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.npcb-rt-meter{display:flex;align-items:center;gap:8px;max-width:300px}
+.npcb-rt-track{flex:1;height:7px;border-radius:999px;background:rgba(0,0,0,.35);border:1px solid var(--SmartThemeBorderColor,#3a3d46);overflow:hidden;min-width:80px}
+.npcb-rt-fill{height:100%;border-radius:999px}
+.npcb-rt-acts{display:flex;align-items:center;gap:5px;flex-shrink:0}
+.npcb-rt-acts .menu_button{width:auto;margin:0;padding:4px 8px;font-size:.8em}
+.npcb-rt-note{font-size:.84em;opacity:.8;margin:0;line-height:1.35}
+.npcb-rt-mutual{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--SmartThemeBorderColor,#3a3d46);font-size:.8em}
+.npcb-rt-sub{position:relative;margin-left:18px;padding-left:16px;margin-top:6px;display:flex;flex-direction:column;gap:5px}
+.npcb-rt-sub::before{content:"";position:absolute;left:5px;top:0;bottom:14px;width:1.5px;background:var(--SmartThemeBorderColor,#3a3d46);opacity:.7}
+.npcb-rt-sub-item{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:8px;border:1px solid var(--SmartThemeBorderColor,#3a3d46);background:rgba(0,0,0,.18);font-size:.83em}
+.npcb-rt-sub-item::before{content:"";position:absolute;left:-12px;top:50%;width:11px;height:1.5px;background:var(--SmartThemeBorderColor,#3a3d46);opacity:.7}
+.npcb-rt-sub-item .menu_button{width:auto;margin:0;padding:2px 7px;font-size:.85em}
+
+/* Full Directional Web */
+.npcb-rw-grid{display:grid;grid-template-columns:1fr 270px;gap:10px;align-items:start}
+@media (max-width: 820px){.npcb-rw-grid{grid-template-columns:1fr}}
+.npcb-rw-stage{position:relative;border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-radius:10px;background:rgba(0,0,0,.18);overflow:hidden}
+.npcb-rw-svg{display:block;width:100%;height:460px;touch-action:none;user-select:none;cursor:grab}
+.npcb-rw-svg.panning{cursor:grabbing}
+.npcb-rw-node{cursor:grab}
+.npcb-rw-node.dragging{cursor:grabbing}
+.npcb-rw-edge{cursor:pointer}
+.npcb-rw-hint{position:absolute;left:8px;top:8px;font-size:.72em;opacity:.75;padding:3px 7px;border-radius:6px;background:var(--SmartThemeBlurTintColor,rgba(20,22,26,.85));border:1px solid var(--SmartThemeBorderColor,#3a3d46);pointer-events:none}
+.npcb-rw-zoom{position:absolute;right:8px;bottom:8px;display:flex;gap:4px;z-index:2}
+.npcb-rw-zoom .menu_button{width:auto;margin:0;padding:4px 8px;font-size:.8em}
+.npcb-rw-insp{border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-radius:10px;padding:10px;background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:8px;max-height:460px;overflow-y:auto}
+.npcb-rw-insp-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--SmartThemeBorderColor,#3a3d46)}
+.npcb-rw-insp-row{border:1px solid var(--SmartThemeBorderColor,#3a3d46);border-radius:8px;padding:7px 8px;background:rgba(0,0,0,.18);display:flex;flex-direction:column;gap:4px;font-size:.82em;cursor:pointer}
+.npcb-rw-insp-row:hover{border-color:var(--SmartThemeQuoteColor,#8ecae6)}
+.npcb-rw-insp-line{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .npcb-relview-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:.78em;opacity:.85;border-top:1px solid var(--SmartThemeBorderColor,#3a3d46);padding-top:6px}
 `;
 
+function initialsOf(name) {
+    const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+    return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : String(name || '?').slice(0, 2).toUpperCase();
+}
 
 /** Where people and their relationships come from: this chat (its instances) or the Library (templates). */
 function makeSource(mode, root, rootRels) {
     const scene = mode === 'chat' ? api.getChatScene() : null;
     const you = () => {
         const url = personaAvatar();
-        return { name: mode === 'chat' ? (ctx().name1 || 'You') : 'You', card: url ? { portrait: url, color: '#8ecae6' } : { color: '#8ecae6' }, sub: 'you', inScene: mode === 'chat' };
+        return { id: USER_REF, name: mode === 'chat' ? (ctx().name1 || 'You') : 'You', card: url ? { portrait: url, color: '#8ecae6' } : { color: '#8ecae6' }, role: 'You (Persona)', sub: 'you', inScene: mode === 'chat', isUser: true };
     };
     const person = (id) => {
         if (id === USER_REF) return you();
         if (scene) {
             const i = scene.instances[id];
-            if (i) return { name: i.name, card: i, inScene: scene.active.includes(id), sub: scene.active.includes(id) ? 'in scene' : 'not in scene' };
+            if (i) return { id, name: i.name, card: i, role: i.traits?.role || i.description || '', inScene: scene.active.includes(id), sub: scene.active.includes(id) ? 'in scene' : 'off-scene' };
             const t = lib()[id];
-            return { name: t?.name ?? id, card: t ?? null, inScene: false, sub: t ? 'not met in this chat' : 'unknown' };
+            return { id, name: t?.name ?? id, card: t ?? null, role: t?.traits?.role || t?.description || '', inScene: false, sub: t ? 'not met in this chat' : 'unknown' };
         }
         const t = lib()[id];
-        return { name: t?.name ?? id, card: t ?? null, inScene: false, sub: t?.folder || (t ? '' : 'not in the library') };
+        return { id, name: t?.name ?? id, card: t ?? null, role: t?.traits?.role || t?.description || '', inScene: false, sub: t?.folder || (t ? '' : 'not in the library') };
+    };
+    const allIds = () => {
+        const set = new Set([USER_REF]);
+        if (root) set.add(root);
+        if (scene) {
+            for (const id of Object.keys(scene.instances || {})) set.add(id);
+        } else {
+            for (const id of Object.keys(lib() || {})) set.add(id);
+        }
+        return [...set];
     };
     const relsOf = (id) => {
-        if (id === root) return rootRels;
+        if (id === root && root !== USER_REF && Array.isArray(rootRels)) return rootRels;
         if (id === USER_REF) return [];
         return storedRels(scene ? scene.instances[id] : lib()[id]);
     };
+    /** Mirrored incoming relationships toward `targetId` (used when viewing the Tree centered on You). */
+    const incomingTo = (targetId) => {
+        const out = [];
+        for (const fromId of allIds()) {
+            if (fromId === targetId || fromId === USER_REF) continue;
+            const hit = (relsOf(fromId) || []).find(r => r?.to === targetId);
+            if (hit) out.push({ from: fromId, rel: hit });
+        }
+        return out;
+    };
     const canOpen = (id) => (id !== USER_REF && (scene ? scene.active.includes(id) : !!lib()[id]));
-    return { scene, person, relsOf, canOpen };
+    return { scene, person, allIds, relsOf, incomingTo, canOpen };
 }
 
 /**
- * Open the view.
- *   root      the person in the centre (an NPC id)
+ * Open the Relationship View popup.
+ *   root      the person in the centre (an NPC id, or USER_REF for You)
  *   rootRels  their relationships right now (the editor's draft, so unsaved changes show)
  *   mode      'chat' (this chat's instances) or 'library' (templates)
  */
@@ -84,159 +152,576 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
     const c = ctx();
     const s = settings();
     const src = makeSource(mode, root, rootRels);
-    const st = { center: root, history: [], layout: s.relViewLayout === 'tree' ? 'tree' : 'web', depth: Number(s.relViewDepth) === 1 ? 1 : 2 };
-    // Web pan / zoom: the stage is moved by (x, y) px and scaled by k; `moved` tells a drag from a click.
-    const view = { x: 0, y: 0, k: 1, moved: 0 };
-    const MIN_K = 0.4, MAX_K = 3;
-    const stageTransform = () => `transform:translate(${view.x}px, ${view.y}px) scale(${view.k})`;
-    const applyView = () => box.find('.npcb-web-stage').attr('style', stageTransform());
-    const resetView = () => { view.x = 0; view.y = 0; view.k = 1; };
-    /** Zoom by `factor` keeping the point under (clientX, clientY) where it is. */
-    const zoomAt = (clientX, clientY, factor) => {
-        const web = box.find('.npcb-web')[0];
-        if (!web) return;
-        const rect = web.getBoundingClientRect();
-        const px = clientX - rect.left, py = clientY - rect.top;
-        const k = Math.min(MAX_K, Math.max(MIN_K, view.k * factor));
-        const f = k / view.k;
-        view.x = px - (px - view.x) * f;
-        view.y = py - (py - view.y) * f;
-        view.k = k;
-        applyView();
+    const st = {
+        center: root,
+        history: [root],
+        layout: s.relViewLayout === 'tree' ? 'tree' : 'web',
+        depth: Number(s.relViewDepth) === 1 ? 1 : 2,
+        webScope: ['1', '2', 'all'].includes(String(s.relViewScope)) ? String(s.relViewScope) : 'all',
+        showLabels: s.relViewLabels !== false,
+        // Tree UI state
+        query: '',
+        filter: 'all',
+        sort: 'type',
+        collapsedGroups: new Set(),
+        expandedKids: new Set(),
+        // Web UI state
+        selectedNode: root,
+        selectedEdge: null,
+        hoverNode: null,
+        hoverEdge: null,
+        positions: new Map(),
+        view: { x: 0, y: 0, k: 1 },
     };
-    const box = $('<div class="npcb-relview"></div>');
+
     const disp = dispositionConfig();
     const feelings = feelingNames();
+    const typeOrder = relationshipTypeNames(s.relationshipTypes);
     const feeling = (r) => relationshipFeeling(r, disp);
-    const feelingText = (r) => (disp ? `${feeling(r)} (${dispositionOf(r, disp.start)})` : feeling(r));
-    const color = (r) => attitudeColor(feeling(r), feelings);
-    const label = (r, mutual) => `${esc(r.type || '—')}${mutual ? ' ⇄' : ''} · ${esc(feelingText(r) || '—')}`;
+    const dispVal = (r) => (disp ? dispositionOf(r, disp.start) : null);
+    const feelingText = (r) => (disp ? `${feeling(r)} · ${dispVal(r)}` : (feeling(r) || '—'));
+    const colorOf = (r) => attitudeColor(feeling(r), feelings);
+    const scoreOf = (r) => (disp ? dispVal(r) : Math.max(0, feelings.indexOf(feeling(r))));
 
-    const webHtml = (g) => {
-        const L = layoutWeb(g, { w: 860, h: 520 });
-        const at = new Map(L.nodes.map(n => [n.id, n]));
-        const pct = (n) => `left:${(n.x / L.w) * 100}%;top:${(n.y / L.h) * 100}%`;
-        const lines = L.edges.map(e => {
-            const a = at.get(e.from), b = at.get(e.to);
-            return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color(e.rel)}" stroke-width="2" vector-effect="non-scaling-stroke"${e.level === 2 ? ' stroke-dasharray="6 5" opacity=".75"' : ''}></line>`;
-        }).join('');
-        const labels = L.edges.map(e => {
-            const a = at.get(e.from), b = at.get(e.to);
-            const t = e.level === 1 ? 0.55 : 0.5;
-            const m = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-            return `<div class="npcb-web-label ${e.level === 2 ? 'second' : ''}" style="${pct(m)}" title="${esc(e.rel.note || '')}"><span class="npcb-dot" style="background:${color(e.rel)}"></span>${label(e.rel, e.mutual)}</div>`;
-        }).join('');
-        const nodes = L.nodes.map(n => {
-            const p = src.person(n.id);
-            const cls = [n.level === 0 ? 'root' : '', n.level === 2 ? 'second' : '', p.inScene ? 'inscene' : ''].join(' ');
-            return `<div class="npcb-web-node ${cls}" data-id="${esc(n.id)}" style="${pct(n)};--npcb-c:${esc(p.card?.color || '#8a8f9c')}" title="${esc(p.name)}">
-                <div class="npcb-web-ava">${avatarHtml(p.card, p.name, n.level === 0 ? 'npcb-ava-md' : 'npcb-ava-sm')}</div><b>${esc(p.name)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</div>`;
-        }).join('');
-        return `<div class="npcb-web"><div class="npcb-web-stage" style="${stageTransform()}"><svg viewBox="0 0 ${L.w} ${L.h}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${labels}${nodes}</div>
-            <div class="npcb-web-zoom"><div class="menu_button" data-zoom="in" title="Zoom in" aria-label="Zoom in"><i class="fa-solid fa-plus"></i></div><div class="menu_button" data-zoom="out" title="Zoom out" aria-label="Zoom out"><i class="fa-solid fa-minus"></i></div><div class="menu_button" data-zoom="reset" title="Reset view" aria-label="Reset view"><i class="fa-solid fa-expand"></i></div></div></div>`;
+    const box = $('<div class="npcb-relview"></div>');
+
+    const focusPerson = (id, { resetLayout = false } = {}) => {
+        if (!id || id === st.center) return;
+        const idx = st.history.indexOf(id);
+        if (idx >= 0) st.history = st.history.slice(0, idx + 1);
+        else st.history.push(id);
+        st.center = id;
+        st.selectedNode = id;
+        st.selectedEdge = null;
+        st.expandedKids.clear();
+        if (resetLayout) { st.positions.clear(); st.view = { x: 0, y: 0, k: 1 }; }
+        draw(resetLayout);
     };
 
-    const treeHtml = (g) => {
-        const isRoot = st.center === root && mode === 'chat';
-        const row = (r, mutual, withDrift) => {
-            const p = src.person(r.to);
-            const drift = withDrift ? relationshipDrift(r) : '';
-            const badge = drift === 'new' ? 'new in this chat' : drift === 'changed' ? 'changed' : '';
-            return `<div class="npcb-tree-row" data-id="${esc(r.to)}">${avatarHtml(p.card, p.name, 'npcb-ava-sm')}<b>${esc(p.name)}</b>
-                <span class="npcb-tree-chip">${esc(r.type || '—')}</span>
-                <span class="npcb-tree-att"><span class="npcb-dot" style="background:${color(r)}"></span>${esc(feelingText(r) || '—')}</span>
-                ${mutual ? '<span title="Both directions">⇄</span>' : ''}
-                ${p.sub ? `<small class="npcb-dim">${esc(p.sub)}</small>` : ''}
-                ${badge ? `<span class="npcb-rel-badge">${esc(badge)}</span>` : ''}
-                ${r.note ? `<span class="npcb-tree-note">${esc(r.note)}</span>` : ''}</div>`;
-        };
-        const groups = groupTree(g, relationshipTypeNames(settings().relationshipTypes));
-        if (!groups.length) return '<div class="npcb-empty">No relationships yet.</div>';
-        return groups.map(gr => `<div class="npcb-tree-group">${esc(gr.type || 'No type')} · ${gr.items.length}</div>${gr.items.map(it => `${row(it.rel, it.mutual, isRoot)}${it.children.length ? `<div class="npcb-tree-kids">${it.children.map(k => row(k, false, false)).join('')}</div>` : ''}`).join('')}`).join('');
+    const mutualOf = (fromId, toId) => (src.relsOf(toId) || []).find(r => r?.to === fromId) || null;
+
+    /** Direct relationship entries for Tree view: for an NPC, their outgoing list; for You, mirrored incoming NPC relationships. */
+    const treeEntriesFor = (centerId) => {
+        if (centerId === USER_REF) {
+            return src.incomingTo(USER_REF).map(({ from, rel }) => ({
+                otherId: from,
+                rel,
+                mirrored: true, // NPC -> You
+                back: null,
+            }));
+        }
+        return (src.relsOf(centerId) || []).filter(r => r?.to && r.to !== centerId).map(rel => ({
+            otherId: rel.to,
+            rel,
+            mirrored: false,
+            back: mutualOf(centerId, rel.to),
+        }));
     };
 
-    const draw = () => {
-        const g = buildRelationshipGraph(st.center, src.relsOf(st.center), { relsOf: src.relsOf, depth: st.depth });
+    // ==================== TREE VIEW ====================
+    const renderTreeHtml = () => {
         const me = src.person(st.center);
+        const entries = treeEntriesFor(st.center);
+        const mutualCount = entries.filter(e => !!e.back).length;
+        const avgDisp = disp && entries.length ? Math.round(entries.reduce((a, e) => a + dispVal(e.rel), 0) / entries.length) : null;
+        const isRootChat = st.center === root && mode === 'chat';
+
+        const hero = `<div class="npcb-rv-hero">
+            <div class="npcb-rv-hero-who">
+                ${avatarHtml(me.card, me.name, 'npcb-ava-md')}
+                <div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <b>${esc(me.name)}</b>
+                        ${me.inScene ? '<span class="npcb-rv-pill inscene">In scene</span>' : (me.sub ? `<span class="npcb-rv-pill">${esc(me.sub)}</span>` : '')}
+                        ${st.center === USER_REF ? '<span class="npcb-rv-pill">Mirrored from NPCs</span>' : ''}
+                    </div>
+                    ${me.role ? `<small class="npcb-dim">${esc(me.role)}</small>` : ''}
+                </div>
+            </div>
+            <div class="npcb-rv-hero-stats">
+                <div class="npcb-rv-stat"><b>${entries.length}</b><small>${st.center === USER_REF ? 'Know you' : 'Direct'}</small></div>
+                ${st.center !== USER_REF ? `<div class="npcb-rv-stat"><b>${mutualCount}</b><small>Mutual</small></div>` : ''}
+                ${avgDisp !== null ? `<div class="npcb-rv-stat"><b style="color:${colorOf({ disposition: avgDisp })}">${avgDisp}</b><small>Avg disp.</small></div>` : ''}
+            </div>
+        </div>`;
+
+        const toolbar = `<div class="npcb-rt-bar">
+            <input type="search" class="text_pole npcb-rt-search" value="${esc(st.query)}" placeholder="Search by name, role, type, or note…">
+            <div class="npcb-rt-filters">
+                ${[['all', 'All'], ['inScene', 'In scene'], ...(st.center !== USER_REF ? [['mutual', 'Mutual ⇄']] : []), ...(mode === 'chat' ? [['drifted', 'New / Changed']] : [])].map(([k, lbl]) =>
+                    `<div class="menu_button npcb-rt-filter${st.filter === k ? ' on' : ''}" data-filter="${k}">${lbl}</div>`).join('')}
+            </div>
+            <select class="text_pole npcb-rt-sort">
+                <option value="type" ${st.sort === 'type' ? 'selected' : ''}>Group by type</option>
+                <option value="high" ${st.sort === 'high' ? 'selected' : ''}>Highest feeling</option>
+                <option value="low" ${st.sort === 'low' ? 'selected' : ''}>Lowest feeling</option>
+                <option value="name" ${st.sort === 'name' ? 'selected' : ''}>A → Z</option>
+            </select>
+        </div>`;
+
+        const q = st.query.trim().toLowerCase();
+        const filtered = entries.filter(e => {
+            const target = src.person(e.otherId);
+            const drift = mode === 'chat' ? relationshipDrift(e.rel) : '';
+            if (st.filter === 'inScene' && !target.inScene) return false;
+            if (st.filter === 'mutual' && !e.back) return false;
+            if (st.filter === 'drifted' && !drift) return false;
+            if (q) {
+                const hay = `${target.name} ${target.role} ${e.rel.type || ''} ${feeling(e.rel)} ${e.rel.note || ''}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        if (!filtered.length) {
+            return `${hero}${toolbar}<div class="npcb-empty">${entries.length ? 'No matching relationships.' : 'No relationships yet.'}</div>`;
+        }
+
+        let groups = [];
+        if (st.sort === 'type') {
+            const ord = (t) => { const i = typeOrder.indexOf(t); return i >= 0 ? i : t ? typeOrder.length : typeOrder.length + 1; };
+            const map = new Map();
+            for (const e of filtered) {
+                const t = e.rel.type || '';
+                if (!map.has(t)) map.set(t, []);
+                map.get(t).push(e);
+            }
+            groups = [...map.entries()].sort((a, b) => ord(a[0]) - ord(b[0]) || a[0].localeCompare(b[0]))
+                .map(([t, items]) => ({ key: t || '__none__', title: t || 'No type', items }));
+        } else {
+            const sorted = [...filtered].sort((a, b) => {
+                if (st.sort === 'high') return scoreOf(b.rel) - scoreOf(a.rel);
+                if (st.sort === 'low') return scoreOf(a.rel) - scoreOf(b.rel);
+                return src.person(a.otherId).name.localeCompare(src.person(b.otherId).name);
+            });
+            const titles = { high: 'Highest to lowest feeling', low: 'Lowest to highest feeling', name: 'Alphabetical' };
+            groups = [{ key: st.sort, title: titles[st.sort], items: sorted }];
+        }
+
+        const renderNode = (e) => {
+            const target = src.person(e.otherId);
+            const r = e.rel;
+            const col = colorOf(r);
+            const dVal = dispVal(r);
+            const drift = (isRootChat || st.center === USER_REF) && mode === 'chat' ? relationshipDrift(r) : '';
+            const delta = drift === 'changed' && disp && Number.isFinite(r.origin?.disposition) ? dVal - r.origin.disposition : 0;
+            const driftBadge = drift === 'new'
+                ? '<span class="npcb-rv-pill drift-new">New in chat</span>'
+                : drift === 'changed'
+                    ? `<span class="npcb-rv-pill ${delta < 0 ? 'drift-down' : 'drift-up'}">${delta ? (delta > 0 ? `+${delta}` : delta) : 'Changed'} in chat</span>`
+                    : '';
+
+            const meter = disp
+                ? `<div class="npcb-rt-meter"><div class="npcb-rt-track"><div class="npcb-rt-fill" style="width:${dVal}%;background:${col}"></div></div><span style="font-size:.82em;font-weight:600;color:${col};white-space:nowrap">${esc(feelingText(r))}</span></div>`
+                : `<span style="display:inline-flex;align-items:center;gap:5px;font-size:.82em;font-weight:600;color:${col}"><span class="npcb-dot" style="background:${col}"></span>${esc(feeling(r) || '—')}</span>`;
+
+            const kids = st.depth >= 2 && e.otherId !== USER_REF
+                ? (src.relsOf(e.otherId) || []).filter(k => k?.to && k.to !== st.center && k.to !== e.otherId)
+                : [];
+            const kidsOpen = st.expandedKids.has(e.otherId);
+
+            let mutualHtml = '';
+            if (e.back) {
+                const bCol = colorOf(e.back);
+                const asym = disp ? Math.abs(dispVal(e.back) - dVal) >= 15 : feeling(e.back) !== feeling(r);
+                mutualHtml = `<div class="npcb-rt-mutual">
+                    <span class="npcb-dim">⇄ <b>${esc(target.name)}</b> feels back:</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;font-weight:600;color:${bCol}"><span class="npcb-dot" style="background:${bCol}"></span>${esc(feelingText(e.back))}</span>
+                    ${e.back.type ? `<span class="npcb-rv-pill">${esc(e.back.type)}</span>` : ''}
+                    ${asym ? '<span class="npcb-rv-pill asym">Asymmetric</span>' : ''}
+                </div>`;
+            }
+
+            const kidsHtml = kids.length && kidsOpen ? `<div class="npcb-rt-sub">${kids.map(k => {
+                const kp = src.person(k.to);
+                const kCol = colorOf(k);
+                return `<div class="npcb-rt-sub-item">
+                    <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1">
+                        ${avatarHtml(kp.card, kp.name, 'npcb-ava-sm')}
+                        <div style="min-width:0">
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                                <b>${esc(kp.name)}</b>
+                                ${k.type ? `<span class="npcb-rv-pill">${esc(k.type)}</span>` : ''}
+                                <span style="display:inline-flex;align-items:center;gap:4px;font-weight:600;color:${kCol}"><span class="npcb-dot" style="background:${kCol}"></span>${esc(feelingText(k))}</span>
+                            </div>
+                            ${k.note ? `<small class="npcb-dim" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px">${esc(k.note)}</small>` : ''}
+                        </div>
+                    </div>
+                    <div class="menu_button npcb-rt-focus" data-id="${esc(k.to)}">Focus →</div>
+                </div>`;
+            }).join('')}</div>` : '';
+
+            return `<div class="npcb-rt-node-wrap">
+                <div class="npcb-rt-card" style="--rt-c:${col}">
+                    <div class="npcb-rt-top">
+                        <div class="npcb-rt-who">
+                            ${avatarHtml(target.card, target.name, 'npcb-ava-sm')}
+                            <div class="npcb-rt-who-txt">
+                                <div class="npcb-rt-name-row">
+                                    <b>${esc(target.name)}</b>
+                                    ${r.type ? `<span class="npcb-rv-pill">${esc(r.type)}</span>` : ''}
+                                    ${target.inScene ? '<span class="npcb-rv-pill inscene">In scene</span>' : ''}
+                                    ${driftBadge}
+                                </div>
+                                ${target.role ? `<small class="npcb-dim">${esc(target.role)}</small>` : ''}
+                                ${meter}
+                            </div>
+                        </div>
+                        <div class="npcb-rt-acts">
+                            ${kids.length ? `<div class="menu_button npcb-rt-kids" data-id="${esc(e.otherId)}">${kids.length} link${kids.length === 1 ? '' : 's'} ${kidsOpen ? '▴' : '▾'}</div>` : ''}
+                            <div class="menu_button npcb-rt-focus" data-id="${esc(e.otherId)}">Focus →</div>
+                        </div>
+                    </div>
+                    ${r.note ? `<p class="npcb-rt-note">${esc(r.note)}</p>` : ''}
+                    ${mutualHtml}
+                </div>
+                ${kidsHtml}
+            </div>`;
+        };
+
+        const body = groups.map(gr => {
+            const collapsed = st.collapsedGroups.has(gr.key);
+            return `<div>
+                <div class="npcb-rt-group-hd" data-group="${esc(gr.key)}">
+                    <span class="npcb-dim">${collapsed ? '▸' : '▾'}</span>
+                    <span class="npcb-rt-gtitle">${esc(gr.title)}</span>
+                    <span class="npcb-rv-pill">${gr.items.length}</span>
+                    <span class="npcb-rt-gline"></span>
+                </div>
+                ${collapsed ? '' : `<div class="npcb-rt-branch">${gr.items.map(renderNode).join('')}</div>`}
+            </div>`;
+        }).join('');
+
+        return `${hero}${toolbar}${body}`;
+    };
+
+    // ==================== FULL DIRECTIONAL WEB VIEW ====================
+    let lastWebGraph = null;
+
+    const buildWebSvg = (L) => {
+        const at = new Map(L.nodes.map(n => [n.id, n]));
+        const focusNode = st.hoverNode || st.selectedNode;
+        const focusEdge = st.hoverEdge || st.selectedEdge;
+
+        const colors = [...new Set(L.edges.map(e => colorOf(e.rel)))];
+        const markers = colors.map(col => {
+            const cid = 'npcbr_arr_' + col.replace('#', '');
+            return `<marker id="${cid}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="${col}"></path></marker>`;
+        }).join('');
+
+        const clips = L.nodes.map(n => {
+            const r = n.id === st.center ? 28 : 22;
+            return `<clipPath id="npcbr_clip_${esc(n.id).replace(/[^a-zA-Z0-9_-]/g, '_')}"><circle cx="0" cy="0" r="${r - 2}"></circle></clipPath>`;
+        }).join('');
+
+        let edgesSvg = '';
+        let labelsSvg = '';
+        for (const e of L.edges) {
+            const a = at.get(e.from), b = at.get(e.to);
+            if (!a || !b) continue;
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            const ux = dx / dist, uy = dy / dist;
+            const nx = -uy, ny = ux; // perpendicular: A->B and B->A bow to opposite sides!
+            const rStart = e.from === st.center ? 32 : 26;
+            const rEnd = (e.to === st.center ? 32 : 26) + 6;
+            const shift = e.dual ? 8 : 0;
+            const sx = a.x + ux * rStart + nx * shift;
+            const sy = a.y + uy * rStart + ny * shift;
+            const ex = b.x - ux * rEnd + nx * shift;
+            const ey = b.y - uy * rEnd + ny * shift;
+            const curve = e.dual ? Math.min(44, Math.max(24, dist * 0.17)) : 0;
+            const cx = (sx + ex) / 2 + nx * curve;
+            const cy = (sy + ey) / 2 + ny * curve;
+            const mx = 0.25 * sx + 0.5 * cx + 0.25 * ex;
+            const my = 0.25 * sy + 0.5 * cy + 0.25 * ey;
+
+            const col = colorOf(e.rel);
+            const cid = 'npcbr_arr_' + col.replace('#', '');
+            const isThis = focusEdge && focusEdge.from === e.from && focusEdge.to === e.to;
+            const touches = focusNode && (e.from === focusNode || e.to === focusNode);
+            const active = isThis || (!focusEdge && touches);
+            const dimmed = (focusEdge && !isThis) || (!focusEdge && focusNode && !touches);
+
+            const dPath = e.dual ? `M ${sx} ${sy} Q ${cx} ${cy} ${ex} ${ey}` : `M ${sx} ${sy} L ${ex} ${ey}`;
+            const op = isThis ? 1 : (dimmed ? 0.16 : 0.92);
+            const sw = isThis ? 3.4 : (active ? 2.6 : 2);
+
+            edgesSvg += `<g class="npcb-rw-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}">
+                <path d="${dPath}" fill="none" stroke="transparent" stroke-width="14"></path>
+                <path d="${dPath}" fill="none" stroke="${col}" stroke-width="${sw}" opacity="${op}" marker-end="url(#${cid})"></path>
+            </g>`;
+
+            const showLbl = st.showLabels ? !dimmed : (isThis || active);
+            if (showLbl) {
+                const txt = disp ? `${feeling(e.rel)} ${dispVal(e.rel)}` : (feeling(e.rel) || e.rel.type || '—');
+                const w = Math.max(60, txt.length * 6.4 + 14);
+                labelsSvg += `<g class="npcb-rw-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}" transform="translate(${mx}, ${my})" opacity="${isThis ? 1 : 0.94}">
+                    <rect x="${-w / 2}" y="-10" width="${w}" height="20" rx="10" fill="var(--SmartThemeBlurTintColor,#1b1d23)" stroke="${col}" stroke-width="${isThis ? 1.8 : 1.1}"></rect>
+                    <text x="0" y="3.5" text-anchor="middle" font-size="11" font-weight="600" fill="${col}">${esc(txt)}</text>
+                </g>`;
+            }
+        }
+
+        const nodesSvg = L.nodes.map(n => {
+            const p = src.person(n.id);
+            const isRoot = n.id === st.center;
+            const isSel = n.id === st.selectedNode;
+            const r = isRoot ? 28 : 22;
+            const ring = p.card?.color || '#8a8f9c';
+            const connected = !focusNode || n.id === focusNode || L.edges.some(e => (e.from === focusNode && e.to === n.id) || (e.to === focusNode && e.from === n.id));
+            const op = focusEdge ? (n.id === focusEdge.from || n.id === focusEdge.to ? 1 : 0.3) : (connected ? 1 : 0.35);
+            const clipId = `npcbr_clip_${esc(n.id).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+            const img = p.card?.portrait
+                ? `<image href="${esc(p.card.portrait)}" x="${-(r - 2)}" y="${-(r - 2)}" width="${(r - 2) * 2}" height="${(r - 2) * 2}" preserveAspectRatio="xMidYMin slice" clip-path="url(#${clipId})"></image>`
+                : `<text y="5" text-anchor="middle" font-size="${isRoot ? 14 : 12}" font-weight="700" fill="${esc(ring)}">${esc(initialsOf(p.name))}</text>`;
+
+            return `<g class="npcb-rw-node" data-id="${esc(n.id)}" transform="translate(${n.x}, ${n.y})" opacity="${op}">
+                ${isSel ? `<circle r="${r + 5}" fill="none" stroke="var(--SmartThemeQuoteColor,#8ecae6)" stroke-width="2" stroke-dasharray="4 3"></circle>` : ''}
+                <circle r="${r}" fill="var(--SmartThemeBlurTintColor,#1b1d23)" stroke="${esc(ring)}" stroke-width="${isRoot ? 3.2 : 2.3}"></circle>
+                ${img}
+                ${p.inScene ? `<circle cx="${r * 0.72}" cy="${r * 0.72}" r="5" fill="#90be6d" stroke="#1b1d23" stroke-width="1.8"></circle>` : ''}
+                <text y="${r + 15}" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--SmartThemeBodyColor,#e8e8e8)">${esc(p.name)}</text>
+            </g>`;
+        }).join('');
+
+        return `<svg class="npcb-rw-svg" viewBox="0 0 ${L.w} ${L.h}">
+            <defs>${markers}${clips}</defs>
+            <g class="npcb-rw-vp" transform="translate(${st.view.x}, ${st.view.y}) scale(${st.view.k})">
+                <g>${edgesSvg}</g>
+                <g>${labelsSvg}</g>
+                <g>${nodesSvg}</g>
+            </g>
+        </svg>`;
+    };
+
+    const renderInspectorHtml = (L) => {
+        if (st.selectedEdge) {
+            const e = L.edges.find(x => x.from === st.selectedEdge.from && x.to === st.selectedEdge.to);
+            if (e) {
+                const a = src.person(e.from), b = src.person(e.to);
+                const rev = L.edges.find(x => x.from === e.to && x.to === e.from);
+                const card = (fromP, toP, rel) => {
+                    const col = colorOf(rel);
+                    const dv = dispVal(rel);
+                    return `<div class="npcb-rw-insp-row" style="border-left:3px solid ${col};cursor:default">
+                        <b>${esc(fromP.name)} → ${esc(toP.name)}</b>
+                        <div class="npcb-rw-insp-line">
+                            <span class="npcb-rv-pill">${esc(rel.type || '—')}</span>
+                            <span style="font-weight:700;color:${col}">${esc(feelingText(rel))}</span>
+                        </div>
+                        ${disp ? `<div class="npcb-rt-track"><div class="npcb-rt-fill" style="width:${dv}%;background:${col}"></div></div>` : ''}
+                        ${rel.note ? `<small class="npcb-dim">${esc(rel.note)}</small>` : ''}
+                    </div>`;
+                };
+                return `<div class="npcb-rw-insp-hd">
+                    <b>Link details</b>
+                    <div class="menu_button npcb-rw-clear-edge" style="width:auto;margin:0;padding:2px 7px;font-size:.8em">Back</div>
+                </div>
+                ${card(a, b, e)}
+                ${rev ? card(b, a, rev) : `<small class="npcb-dim">One-way link (${esc(b.name)} has no recorded opinion back).</small>`}`;
+            }
+        }
+
+        const nid = st.selectedNode && L.nodes.some(n => n.id === st.selectedNode) ? st.selectedNode : st.center;
+        const p = src.person(nid);
+        const outgoing = L.edges.filter(e => e.from === nid);
+        const incoming = L.edges.filter(e => e.to === nid);
+        const neighbors = [...new Set([...outgoing.map(e => e.to), ...incoming.map(e => e.from)])];
+
+        return `<div class="npcb-rw-insp-hd">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                ${avatarHtml(p.card, p.name, 'npcb-ava-sm')}
+                <div style="min-width:0"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</b><small class="npcb-dim">${esc(p.role || p.sub)}</small></div>
+            </div>
+            ${nid !== st.center ? `<div class="menu_button npcb-rw-anchor" data-id="${esc(nid)}" style="width:auto;margin:0;padding:3px 7px;font-size:.78em">Set center</div>` : ''}
+        </div>
+        <small class="npcb-dim">${L.nodes.length} people · ${L.edges.length} directional links</small>
+        ${neighbors.length ? neighbors.map(oid => {
+            const other = src.person(oid);
+            const outE = outgoing.find(e => e.to === oid);
+            const inE = incoming.find(e => e.from === oid);
+            const asym = outE && inE && (disp ? Math.abs(dispVal(outE.rel) - dispVal(inE.rel)) >= 15 : feeling(outE.rel) !== feeling(inE.rel));
+            return `<div class="npcb-rw-insp-row npcb-rw-pick" data-id="${esc(oid)}">
+                <div class="npcb-rw-insp-line"><b>${esc(other.name)}</b>${asym ? '<span class="npcb-rv-pill asym">Asymmetric</span>' : ''}</div>
+                ${outE ? `<div class="npcb-rw-insp-line"><span class="npcb-dim">${esc(p.name)} → ${esc(other.name)}${outE.rel.type ? ` (${esc(outE.rel.type)})` : ''}</span><span style="font-weight:600;color:${colorOf(outE.rel)}">${esc(feelingText(outE.rel))}</span></div>` : ''}
+                ${inE ? `<div class="npcb-rw-insp-line"><span class="npcb-dim">${esc(other.name)} → ${esc(p.name)}${inE.rel.type ? ` (${esc(inE.rel.type)})` : ''}</span><span style="font-weight:600;color:${colorOf(inE.rel)}">${esc(feelingText(inE.rel))}</span></div>` : ''}
+            </div>`;
+        }).join('') : '<div class="npcb-empty">No links for this person.</div>'}`;
+    };
+
+    const renderWebHtml = (forceReset = false) => {
+        const maxDepth = st.webScope === 'all' ? Infinity : Number(st.webScope);
+        const g = buildFullRelationshipWeb(st.center, { allIds: src.allIds(), relsOf: src.relsOf, maxDepth });
+        if (!g.edges.length) return '<div class="npcb-empty">No relationships yet.</div>';
+        const L = layoutForceWeb(g, { w: 900, h: 560, existing: st.positions, forceReset });
+        for (const n of L.nodes) st.positions.set(n.id, { x: n.x, y: n.y });
+        lastWebGraph = L;
+
+        return `<div class="npcb-rw-grid">
+            <div class="npcb-rw-stage">
+                ${buildWebSvg(L)}
+                <div class="npcb-rw-hint">Drag nodes · Drag canvas to pan · Scroll to zoom · Click node or arrow to inspect</div>
+                <div class="npcb-rw-zoom">
+                    <div class="menu_button" data-zoom="relayout" title="Re-layout graph"><i class="fa-solid fa-diagram-project"></i></div>
+                    <div class="menu_button" data-zoom="in" title="Zoom in"><i class="fa-solid fa-plus"></i></div>
+                    <div class="menu_button" data-zoom="out" title="Zoom out"><i class="fa-solid fa-minus"></i></div>
+                    <div class="menu_button" data-zoom="reset" title="Reset view"><i class="fa-solid fa-expand"></i></div>
+                </div>
+            </div>
+            <div class="npcb-rw-insp">${renderInspectorHtml(L)}</div>
+        </div>`;
+    };
+
+    const refreshWebOnly = () => {
+        if (st.layout !== 'web' || !lastWebGraph) return;
+        const L = { ...lastWebGraph, nodes: lastWebGraph.nodes.map(n => ({ ...n, ...(st.positions.get(n.id) || {}) })) };
+        lastWebGraph = L;
+        box.find('.npcb-rw-stage > svg').replaceWith(buildWebSvg(L));
+        box.find('.npcb-rw-insp').html(renderInspectorHtml(L));
+    };
+
+    const draw = (forceReset = false) => {
         const seg = (act, items) => `<div class="npcb-relview-seg">${items.map(([v, t, on]) => `<div class="menu_button ${on ? 'on' : ''}" data-act="${act}" data-v="${v}">${t}</div>`).join('')}</div>`;
+        const crumbs = st.history.map((id, i) => {
+            const p = src.person(id);
+            const cur = i === st.history.length - 1;
+            return `${i > 0 ? '<span class="npcb-dim">›</span>' : ''}<span class="npcb-relview-crumb${cur ? ' cur' : ''}" data-crumb="${esc(id)}">${esc(p.name)}</span>`;
+        }).join('');
+
+        const controls = st.layout === 'web'
+            ? `${seg('scope', [['1', '1 Hop', st.webScope === '1'], ['2', '2 Hops', st.webScope === '2'], ['all', 'Full Web', st.webScope === 'all']])}
+               <label class="checkbox_label" style="margin:0;font-size:.82em"><input type="checkbox" class="npcb-rw-lbls" ${st.showLabels ? 'checked' : ''}> Labels</label>`
+            : seg('depth', [[1, 'Direct', st.depth === 1], [2, '+ Their links', st.depth === 2]]);
+
         box.html(`<div class="npcb-relview-head">
-                ${st.history.length ? '<div class="menu_button" data-act="back" title="Back"><i class="fa-solid fa-arrow-left"></i></div>' : ''}
-                ${avatarHtml(me.card, me.name, 'npcb-ava-sm')}<b>${esc(me.name)}'s relationships</b>
-                <small class="npcb-dim">${mode === 'chat' ? 'this chat' : 'starting relationships'}</small>
+                <div class="npcb-relview-crumbs">${crumbs}</div>
+                <small class="npcb-dim">· ${mode === 'chat' ? 'this chat' : 'starting'}</small>
                 <span class="npcb-spacer" style="flex:1"></span>
                 ${st.center !== root && src.canOpen(st.center) ? '<div class="menu_button" data-act="open" title="Open this card"><i class="fa-solid fa-id-card"></i> Open card</div>' : ''}
-                ${seg('depth', [[1, 'Direct', st.depth === 1], [2, '+ their links', st.depth === 2]])}
+                ${controls}
                 ${seg('layout', [['web', '<i class="fa-solid fa-circle-nodes"></i> Web', st.layout === 'web'], ['tree', '<i class="fa-solid fa-sitemap"></i> Tree', st.layout === 'tree']])}
             </div>
-            ${g.edges.length ? (st.layout === 'web' ? webHtml(g) : treeHtml(g)) : '<div class="npcb-empty">No relationships yet.</div>'}
-            <div class="npcb-relview-legend"><span>${disp ? 'Disposition' : 'Attitude'}:</span>${feelings.map(a => `<span><span class="npcb-dot" style="background:${attitudeColor(a, feelings)}"></span> ${esc(a)}</span>`).join('')}
-                <span style="flex:1"></span><span>${st.layout === 'web' ? 'Solid: own · dashed: their links · green ring: in scene · Drag to move, scroll or pinch to zoom · ' : ''}Click someone to centre on them</span></div>`);
+            ${st.layout === 'web' ? renderWebHtml(forceReset) : renderTreeHtml()}
+            <div class="npcb-relview-legend">
+                <span>${disp ? 'Disposition' : 'Attitude'}:</span>
+                ${feelings.map(a => `<span><span class="npcb-dot" style="background:${attitudeColor(a, feelings)}"></span> ${esc(a)}</span>`).join('')}
+                <span style="flex:1"></span>
+                <span>${st.layout === 'web' ? 'Dual curved arrows = two-way feelings (arrow color = sender)' : 'Click Focus → to re-center'}</span>
+            </div>`);
     };
 
     let afterClose = null;
     const popup = new c.Popup(box, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Close' });
-    box.on('click', '[data-act="depth"]', (e) => { st.depth = Number($(e.currentTarget).data('v')); s.relViewDepth = st.depth; save(); draw(); });
+
+    // Header & Tree controls
     box.on('click', '[data-act="layout"]', (e) => { st.layout = String($(e.currentTarget).data('v')); s.relViewLayout = st.layout; save(); draw(); });
-    box.on('click', '[data-act="back"]', () => { st.center = st.history.pop() ?? root; resetView(); draw(); });
-    // Drag to pan (mouse, pen or one finger), pinch with two fingers or scroll to zoom.
-    const pointers = new Map();
-    let pinch = null; // { dist, mid } of the last two-finger frame
-    const two = () => { const [a, b] = [...pointers.values()]; return { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }; };
-    box.on('pointerdown', '.npcb-web', (e) => {
-        const ev = e.originalEvent;
-        if ($(ev.target).closest('.npcb-web-zoom').length || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
-        pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-        if (pointers.size === 1) view.moved = 0;
-        if (pointers.size === 2) pinch = two();
+    box.on('click', '[data-act="depth"]', (e) => { st.depth = Number($(e.currentTarget).data('v')); s.relViewDepth = st.depth; save(); draw(); });
+    box.on('click', '[data-act="scope"]', (e) => { st.webScope = String($(e.currentTarget).data('v')); s.relViewScope = st.webScope; save(); st.view = { x: 0, y: 0, k: 1 }; draw(true); });
+    box.on('change', '.npcb-rw-lbls', (e) => { st.showLabels = e.target.checked; s.relViewLabels = st.showLabels; save(); refreshWebOnly(); });
+    box.on('click', '[data-crumb]', (e) => focusPerson(String($(e.currentTarget).data('crumb'))));
+    box.on('input', '.npcb-rt-search', (e) => {
+        st.query = String(e.target.value);
+        const pos = e.target.selectionStart;
+        draw();
+        const inp = box.find('.npcb-rt-search')[0];
+        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
     });
-    box.on('pointermove', '.npcb-web', (e) => {
-        const ev = e.originalEvent;
-        const prev = pointers.get(ev.pointerId);
-        if (!prev) return;
-        pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-        if (pointers.size === 1) {
-            const dx = ev.clientX - prev.x, dy = ev.clientY - prev.y;
-            view.moved += Math.abs(dx) + Math.abs(dy);
-            if (view.moved < 4) return; // still a click
-            // Capture only once it is a drag, so a plain click still reaches the person under it.
-            if (!e.currentTarget.hasPointerCapture?.(ev.pointerId)) { e.currentTarget.setPointerCapture?.(ev.pointerId); $(e.currentTarget).addClass('dragging'); }
-            view.x += dx;
-            view.y += dy;
-            applyView();
-        } else if (pointers.size === 2 && pinch) {
-            const now = two();
-            view.moved += 10;
-            view.x += now.mid.x - pinch.mid.x;
-            view.y += now.mid.y - pinch.mid.y;
-            zoomAt(now.mid.x, now.mid.y, pinch.dist ? now.dist / pinch.dist : 1);
-            pinch = now;
-        }
-    });
-    box.on('pointerup pointercancel', '.npcb-web', (e) => {
-        pointers.delete(e.originalEvent.pointerId);
-        if (pointers.size < 2) pinch = null;
-        if (!pointers.size) $(e.currentTarget).removeClass('dragging');
-    });
-    box.on('wheel', '.npcb-web', (e) => {
-        const ev = e.originalEvent;
-        ev.preventDefault();
-        zoomAt(ev.clientX, ev.clientY, Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.0015)));
-    });
-    box.on('click', '[data-zoom]', (e) => {
-        const z = $(e.currentTarget).data('zoom');
-        if (z === 'reset') { resetView(); applyView(); return; }
-        const r = box.find('.npcb-web')[0]?.getBoundingClientRect();
-        if (r) zoomAt(r.left + r.width / 2, r.top + r.height / 2, z === 'in' ? 1.25 : 0.8);
-    });
-    box.on('click', '.npcb-web-node, .npcb-tree-row', (e) => {
-        if ($(e.currentTarget).is('.npcb-web-node') && view.moved >= 4) { view.moved = 0; return; } // the end of a drag, not a click
-        const id = String($(e.currentTarget).data('id'));
-        if (!id || id === st.center || id === USER_REF) return; // you have no relationship list of your own
-        st.history.push(st.center);
-        st.center = id;
-        resetView();
+    box.on('click', '.npcb-rt-filter', (e) => { st.filter = String($(e.currentTarget).data('filter')); draw(); });
+    box.on('change', '.npcb-rt-sort', (e) => { st.sort = String(e.target.value); draw(); });
+    box.on('click', '.npcb-rt-group-hd', (e) => {
+        const g = String($(e.currentTarget).data('group'));
+        if (st.collapsedGroups.has(g)) st.collapsedGroups.delete(g); else st.collapsedGroups.add(g);
         draw();
     });
+    box.on('click', '.npcb-rt-kids', (e) => {
+        const id = String($(e.currentTarget).data('id'));
+        if (st.expandedKids.has(id)) st.expandedKids.delete(id); else st.expandedKids.add(id);
+        draw();
+    });
+    box.on('click', '.npcb-rt-focus', (e) => focusPerson(String($(e.currentTarget).data('id'))));
+
+    // Web inspector & zoom controls
+    box.on('click', '.npcb-rw-clear-edge', () => { st.selectedEdge = null; refreshWebOnly(); });
+    box.on('click', '.npcb-rw-anchor', (e) => focusPerson(String($(e.currentTarget).data('id')), { resetLayout: true }));
+    box.on('click', '.npcb-rw-pick', (e) => { st.selectedNode = String($(e.currentTarget).data('id')); st.selectedEdge = null; refreshWebOnly(); });
+    box.on('click', '[data-zoom]', (e) => {
+        const z = String($(e.currentTarget).data('zoom'));
+        if (z === 'relayout') { st.view = { x: 0, y: 0, k: 1 }; draw(true); return; }
+        if (z === 'reset') { st.view = { x: 0, y: 0, k: 1 }; refreshWebOnly(); return; }
+        st.view.k = Math.min(2.6, Math.max(0.4, st.view.k * (z === 'in' ? 1.2 : 0.82)));
+        refreshWebOnly();
+    });
+
+    // Web pointer drag (nodes + canvas pan) & wheel zoom
+    let drag = null;
+    const svgPt = (svgEl, clientX, clientY) => {
+        const rect = svgEl.getBoundingClientRect();
+        return { x: ((clientX - rect.left) / rect.width) * 900, y: ((clientY - rect.top) / rect.height) * 560 };
+    };
+    box.on('pointerdown', '.npcb-rw-svg', (e) => {
+        const ev = e.originalEvent;
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        const svgEl = e.currentTarget;
+        const pt = svgPt(svgEl, ev.clientX, ev.clientY);
+        const nodeEl = ev.target.closest?.('.npcb-rw-node');
+        if (nodeEl) {
+            const id = nodeEl.getAttribute('data-id');
+            const p = st.positions.get(id);
+            if (!p) return;
+            drag = { type: 'node', id, startX: pt.x, startY: pt.y, origX: p.x, origY: p.y, moved: 0, svgEl };
+            svgEl.setPointerCapture?.(ev.pointerId);
+            return;
+        }
+        if (!ev.target.closest?.('.npcb-rw-edge')) {
+            drag = { type: 'pan', startX: pt.x, startY: pt.y, origX: st.view.x, origY: st.view.y, moved: 0, svgEl };
+            $(svgEl).addClass('panning');
+            svgEl.setPointerCapture?.(ev.pointerId);
+        }
+    });
+    box.on('pointermove', '.npcb-rw-svg', (e) => {
+        const ev = e.originalEvent;
+        if (!drag) return;
+        const pt = svgPt(drag.svgEl, ev.clientX, ev.clientY);
+        const dx = pt.x - drag.startX, dy = pt.y - drag.startY;
+        drag.moved += Math.abs(dx) + Math.abs(dy);
+        if (drag.type === 'node') {
+            st.positions.set(drag.id, { x: drag.origX + dx / st.view.k, y: drag.origY + dy / st.view.k });
+            refreshWebOnly();
+        } else {
+            st.view.x = drag.origX + dx;
+            st.view.y = drag.origY + dy;
+            box.find('.npcb-rw-vp').attr('transform', `translate(${st.view.x}, ${st.view.y}) scale(${st.view.k})`);
+        }
+    });
+    box.on('pointerup pointercancel', '.npcb-rw-svg', () => {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        $(d.svgEl).removeClass('panning');
+        if (d.type === 'node' && d.moved < 4) {
+            st.selectedNode = d.id;
+            st.selectedEdge = null;
+            refreshWebOnly();
+        }
+    });
+    box.on('click', '.npcb-rw-edge', (e) => {
+        st.selectedEdge = { from: String($(e.currentTarget).data('from')), to: String($(e.currentTarget).data('to')) };
+        refreshWebOnly();
+    });
+    box.on('wheel', '.npcb-rw-svg', (e) => {
+        const ev = e.originalEvent;
+        ev.preventDefault();
+        const pt = svgPt(e.currentTarget, ev.clientX, ev.clientY);
+        const factor = Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.0015));
+        const nextK = Math.min(2.6, Math.max(0.4, st.view.k * factor));
+        const f = nextK / st.view.k;
+        st.view.x = pt.x - (pt.x - st.view.x) * f;
+        st.view.y = pt.y - (pt.y - st.view.y) * f;
+        st.view.k = nextK;
+        box.find('.npcb-rw-vp').attr('transform', `translate(${st.view.x}, ${st.view.y}) scale(${st.view.k})`);
+    });
+
     box.on('click', '[data-act="open"]', () => {
         const id = st.center;
         afterClose = () => {
@@ -247,7 +732,8 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         };
         popup.complete(c.POPUP_RESULT.AFFIRMATIVE);
     });
-    draw();
+
+    draw(true);
     await popup.show();
-    afterClose?.();
+    if (afterClose) afterClose();
 }

@@ -2,6 +2,7 @@
 - Fixing leftover code
 - fixing unit tests
 - Balance changes to core ruleset
+- Changed the relationship tree UI
 
 # 1.0.2
 - API change update. Exposed Disposition hook

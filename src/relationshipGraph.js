@@ -96,3 +96,135 @@ export function attitudeColor(attitude, attitudes = []) {
     if (attitudes.length < 2) return SCALE[4];
     return SCALE[Math.round((i * (SCALE.length - 1)) / (attitudes.length - 1))];
 }
+
+/**
+ * Full directional relationship web around `root`:
+ * Traverses both outgoing AND incoming links via BFS up to `maxDepth` (Infinity = full connected component, capped at `maxNodes`),
+ * then collects EVERY directed edge (from -> to) where both endpoints are visible, preserving both directions of mutual links
+ * as separate edges (marked `dual: true` when the reverse edge also exists).
+ */
+export function buildFullRelationshipWeb(root, { allIds = [], relsOf = () => [], maxDepth = Infinity, maxNodes = 40 } = {}) {
+    const idSet = new Set([root, ...(allIds || [])].filter(Boolean));
+    // Build complete directed edge list & undirected adjacency map across known ids
+    const allEdges = [];
+    const seenEdge = new Set();
+    const adj = new Map();
+    const link = (a, b) => {
+        if (!adj.has(a)) adj.set(a, new Set());
+        if (!adj.has(b)) adj.set(b, new Set());
+        adj.get(a).add(b);
+        adj.get(b).add(a);
+    };
+    const scanFrom = (from) => {
+        for (const r of relsOf(from) || []) {
+            const to = r?.to;
+            if (!to || to === from) continue;
+            const k = `${from}\0${to}`;
+            if (seenEdge.has(k)) continue;
+            seenEdge.add(k);
+            idSet.add(to);
+            allEdges.push({ from, to, rel: r });
+            link(from, to);
+        }
+    };
+    // Scan initial known ids, then any newly discovered target ids (one more pass for targets not in allIds)
+    const initial = [...idSet];
+    for (const id of initial) scanFrom(id);
+    for (const id of [...idSet]) if (!initial.includes(id)) scanFrom(id);
+
+    // Undirected BFS from root up to maxDepth / maxNodes
+    const dist = new Map([[root, 0]]);
+    const queue = [root];
+    while (queue.length && dist.size < maxNodes) {
+        const cur = queue.shift();
+        const d = dist.get(cur);
+        if (d >= maxDepth) continue;
+        for (const next of adj.get(cur) || []) {
+            if (dist.has(next)) continue;
+            if (dist.size >= maxNodes) break;
+            dist.set(next, d + 1);
+            queue.push(next);
+        }
+    }
+
+    const nodes = [...dist.keys()].map(id => ({ id, depth: dist.get(id) }));
+    const visible = new Set(dist.keys());
+    const visibleEdges = allEdges.filter(e => visible.has(e.from) && visible.has(e.to));
+    const pairSet = new Set(visibleEdges.map(e => `${e.from}\0${e.to}`));
+    const edges = visibleEdges.map(e => ({ ...e, dual: pairSet.has(`${e.to}\0${e.from}`) }));
+    return { root, nodes, edges };
+}
+
+/**
+ * Deterministic force-directed layout in a w×h box.
+ * Clusters connected characters naturally and keeps cross-edges readable.
+ * Reuses positions from `existing` (Map<id, {x, y}>) unless `forceReset` is true.
+ */
+export function layoutForceWeb(graph, { w = 900, h = 560, existing = null, forceReset = false } = {}) {
+    const cx = w / 2, cy = h / 2;
+    const nodes = graph.nodes || [];
+    const edges = graph.edges || [];
+    const pos = new Map();
+    const needsSim = forceReset || !existing || nodes.some(n => !existing.has(n.id));
+
+    nodes.forEach((n, i) => {
+        if (!forceReset && existing?.has(n.id)) {
+            const p = existing.get(n.id);
+            pos.set(n.id, { x: p.x, y: p.y, vx: 0, vy: 0 });
+        } else {
+            const angle = (i / Math.max(1, nodes.length)) * Math.PI * 2 - Math.PI / 2;
+            const r = n.id === graph.root ? 0 : (135 + (n.depth || 1) * 70);
+            pos.set(n.id, { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r, vx: 0, vy: 0 });
+        }
+    });
+
+    if (needsSim && nodes.length > 1) {
+        const idealLen = Math.max(155, Math.min(220, 260 - nodes.length * 6));
+        const seenPairs = new Set();
+        const uniquePairs = [];
+        for (const e of edges) {
+            const k = e.from < e.to ? `${e.from}\0${e.to}` : `${e.to}\0${e.from}`;
+            if (seenPairs.has(k)) continue;
+            seenPairs.add(k);
+            uniquePairs.push([e.from, e.to]);
+        }
+        for (let iter = 0; iter < 150; iter++) {
+            for (let i = 0; i < nodes.length; i++) {
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const a = pos.get(nodes[i].id), b = pos.get(nodes[j].id);
+                    const dx = b.x - a.x, dy = b.y - a.y;
+                    const d = Math.hypot(dx, dy) || 1;
+                    const f = 32000 / (d * d);
+                    const fx = (dx / d) * f, fy = (dy / d) * f;
+                    a.vx -= fx; a.vy -= fy;
+                    b.vx += fx; b.vy += fy;
+                }
+            }
+            for (const [u, v] of uniquePairs) {
+                const a = pos.get(u), b = pos.get(v);
+                if (!a || !b) continue;
+                const dx = b.x - a.x, dy = b.y - a.y;
+                const d = Math.hypot(dx, dy) || 1;
+                const f = (d - idealLen) * 0.045;
+                const fx = (dx / d) * f, fy = (dy / d) * f;
+                a.vx += fx; a.vy += fy;
+                b.vx -= fx; b.vy -= fy;
+            }
+            for (const n of nodes) {
+                const p = pos.get(n.id);
+                p.vx += (cx - p.x) * 0.012;
+                p.vy += (cy - p.y) * 0.012;
+                p.x = Math.max(70, Math.min(w - 70, p.x + p.vx * 0.35));
+                p.y = Math.max(60, Math.min(h - 60, p.y + p.vy * 0.35));
+                p.vx *= 0.6; p.vy *= 0.6;
+            }
+        }
+    }
+
+    return {
+        ...graph,
+        w,
+        h,
+        nodes: nodes.map(n => ({ ...n, x: pos.get(n.id).x, y: pos.get(n.id).y })),
+    };
+}
