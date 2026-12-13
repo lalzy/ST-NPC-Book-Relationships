@@ -115,22 +115,25 @@ export function buildFullRelationshipWeb(root, { allIds = [], relsOf = () => [],
         adj.get(a).add(b);
         adj.get(b).add(a);
     };
-    const scanFrom = (from) => {
-        for (const r of relsOf(from) || []) {
+    // Scan all known ids and any newly discovered target ids (handles arbitrarily deep chains)
+    const scanned = new Set();
+    const scanQueue = [...idSet];
+    while (scanQueue.length) {
+        const id = scanQueue.shift();
+        if (scanned.has(id)) continue;
+        scanned.add(id);
+        for (const r of relsOf(id) || []) {
             const to = r?.to;
-            if (!to || to === from) continue;
-            const k = `${from}\0${to}`;
+            if (!to || to === id) continue;
+            const k = `${id}\0${to}`;
             if (seenEdge.has(k)) continue;
             seenEdge.add(k);
             idSet.add(to);
-            allEdges.push({ from, to, rel: r });
-            link(from, to);
+            allEdges.push({ from: id, to, rel: r });
+            link(id, to);
+            if (!scanned.has(to)) scanQueue.push(to);
         }
-    };
-    // Scan initial known ids, then any newly discovered target ids (one more pass for targets not in allIds)
-    const initial = [...idSet];
-    for (const id of initial) scanFrom(id);
-    for (const id of [...idSet]) if (!initial.includes(id)) scanFrom(id);
+    }
 
     // Undirected BFS from root up to maxDepth / maxNodes
     const dist = new Map([[root, 0]]);
@@ -165,10 +168,11 @@ export function layoutForceWeb(graph, { w = 900, h = 560, existing = null, force
     const nodes = graph.nodes || [];
     const edges = graph.edges || [];
     const pos = new Map();
-    const needsSim = forceReset || !existing || nodes.some(n => !existing.has(n.id));
+    const validPos = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+    const needsSim = forceReset || !existing || nodes.some(n => !validPos(existing.get(n.id)));
 
     nodes.forEach((n, i) => {
-        if (!forceReset && existing?.has(n.id)) {
+        if (!forceReset && validPos(existing?.get(n.id))) {
             const p = existing.get(n.id);
             pos.set(n.id, { x: p.x, y: p.y, vx: 0, vy: 0 });
         } else {

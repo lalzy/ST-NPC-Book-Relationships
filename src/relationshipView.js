@@ -117,6 +117,7 @@ function makeSource(mode, root, rootRels) {
         if (root) set.add(root);
         if (scene) {
             for (const id of Object.keys(scene.instances || {})) set.add(id);
+            for (const [id, t] of Object.entries(lib() || {})) if (t && !t.auto) set.add(id);
         } else {
             for (const id of Object.keys(lib() || {})) set.add(id);
         }
@@ -125,7 +126,12 @@ function makeSource(mode, root, rootRels) {
     const relsOf = (id) => {
         if (id === root && root !== USER_REF && Array.isArray(rootRels)) return rootRels;
         if (id === USER_REF) return [];
-        return storedRels(scene ? scene.instances[id] : lib()[id]);
+        if (scene) {
+            if (scene.instances[id]) return storedRels(scene.instances[id]);
+            const t = lib()[id];
+            return t && !t.auto ? storedRels(t) : [];
+        }
+        return storedRels(lib()[id]);
     };
     /** Mirrored incoming relationships toward `targetId` (used when viewing the Tree centered on You). */
     const incomingTo = (targetId) => {
@@ -398,7 +404,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
     // ==================== FULL DIRECTIONAL WEB VIEW ====================
     let lastWebGraph = null;
 
-    const buildWebSvg = (L) => {
+    const buildWebSvgInner = (L) => {
         const at = new Map(L.nodes.map(n => [n.id, n]));
         const focusNode = st.hoverNode || st.selectedNode;
         const focusEdge = st.hoverEdge || st.selectedEdge;
@@ -485,15 +491,15 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
             </g>`;
         }).join('');
 
-        return `<svg class="npcb-rw-svg" viewBox="0 0 ${L.w} ${L.h}">
-            <defs>${markers}${clips}</defs>
+        return `<defs>${markers}${clips}</defs>
             <g class="npcb-rw-vp" transform="translate(${st.view.x}, ${st.view.y}) scale(${st.view.k})">
                 <g>${edgesSvg}</g>
                 <g>${labelsSvg}</g>
                 <g>${nodesSvg}</g>
-            </g>
-        </svg>`;
+            </g>`;
     };
+
+    const buildWebSvg = (L) => `<svg class="npcb-rw-svg" viewBox="0 0 ${L.w} ${L.h}">${buildWebSvgInner(L)}</svg>`;
 
     const renderInspectorHtml = (L) => {
         if (st.selectedEdge) {
@@ -575,9 +581,16 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
 
     const refreshWebOnly = () => {
         if (st.layout !== 'web' || !lastWebGraph) return;
-        const L = { ...lastWebGraph, nodes: lastWebGraph.nodes.map(n => ({ ...n, ...(st.positions.get(n.id) || {}) })) };
+        const L = {
+            ...lastWebGraph,
+            nodes: lastWebGraph.nodes.map(n => {
+                const p = st.positions.get(n.id);
+                return (p && Number.isFinite(p.x) && Number.isFinite(p.y)) ? { ...n, x: p.x, y: p.y } : n;
+            }),
+        };
         lastWebGraph = L;
-        box.find('.npcb-rw-stage > svg').replaceWith(buildWebSvg(L));
+        const svgEl = box.find('.npcb-rw-svg')[0];
+        if (svgEl) svgEl.innerHTML = buildWebSvgInner(L);
         box.find('.npcb-rw-insp').html(renderInspectorHtml(L));
     };
 
@@ -656,7 +669,18 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
     // Web pointer drag (nodes + canvas pan) & wheel zoom
     let drag = null;
     const svgPt = (svgEl, clientX, clientY) => {
+        if (!svgEl) return null;
+        if (typeof svgEl.getScreenCTM === 'function' && typeof svgEl.createSVGPoint === 'function') {
+            const ctm = svgEl.getScreenCTM();
+            if (ctm && ctm.a && ctm.d) {
+                const pt = svgEl.createSVGPoint();
+                pt.x = clientX; pt.y = clientY;
+                const p = pt.matrixTransform(ctm.inverse());
+                if (Number.isFinite(p.x) && Number.isFinite(p.y)) return { x: p.x, y: p.y };
+            }
+        }
         const rect = svgEl.getBoundingClientRect();
+        if (!rect || !rect.width || !rect.height) return null;
         return { x: ((clientX - rect.left) / rect.width) * 900, y: ((clientY - rect.top) / rect.height) * 560 };
     };
     box.on('pointerdown', '.npcb-rw-svg', (e) => {
@@ -664,17 +688,18 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         if (ev.pointerType === 'mouse' && ev.button !== 0) return;
         const svgEl = e.currentTarget;
         const pt = svgPt(svgEl, ev.clientX, ev.clientY);
+        if (!pt) return;
         const nodeEl = ev.target.closest?.('.npcb-rw-node');
         if (nodeEl) {
             const id = nodeEl.getAttribute('data-id');
             const p = st.positions.get(id);
             if (!p) return;
-            drag = { type: 'node', id, startX: pt.x, startY: pt.y, origX: p.x, origY: p.y, moved: 0, svgEl };
+            drag = { type: 'node', id, startX: pt.x, startY: pt.y, origX: p.x, origY: p.y, moved: 0 };
             svgEl.setPointerCapture?.(ev.pointerId);
             return;
         }
         if (!ev.target.closest?.('.npcb-rw-edge')) {
-            drag = { type: 'pan', startX: pt.x, startY: pt.y, origX: st.view.x, origY: st.view.y, moved: 0, svgEl };
+            drag = { type: 'pan', startX: pt.x, startY: pt.y, origX: st.view.x, origY: st.view.y, moved: 0 };
             $(svgEl).addClass('panning');
             svgEl.setPointerCapture?.(ev.pointerId);
         }
@@ -682,7 +707,9 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
     box.on('pointermove', '.npcb-rw-svg', (e) => {
         const ev = e.originalEvent;
         if (!drag) return;
-        const pt = svgPt(drag.svgEl, ev.clientX, ev.clientY);
+        const svgEl = box.find('.npcb-rw-svg')[0];
+        const pt = svgPt(svgEl, ev.clientX, ev.clientY);
+        if (!pt) return;
         const dx = pt.x - drag.startX, dy = pt.y - drag.startY;
         drag.moved += Math.abs(dx) + Math.abs(dy);
         if (drag.type === 'node') {
@@ -698,7 +725,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         if (!drag) return;
         const d = drag;
         drag = null;
-        $(d.svgEl).removeClass('panning');
+        box.find('.npcb-rw-svg').removeClass('panning');
         if (d.type === 'node' && d.moved < 4) {
             st.selectedNode = d.id;
             st.selectedEdge = null;
@@ -713,6 +740,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         const ev = e.originalEvent;
         ev.preventDefault();
         const pt = svgPt(e.currentTarget, ev.clientX, ev.clientY);
+        if (!pt) return;
         const factor = Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.0015));
         const nextK = Math.min(2.6, Math.max(0.4, st.view.k * factor));
         const f = nextK / st.view.k;

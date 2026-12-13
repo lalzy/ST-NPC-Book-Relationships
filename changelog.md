@@ -3,6 +3,7 @@
 - fixing unit tests
 - Balance changes to core ruleset
 - Changed the relationship tree UI
+- Allow LLM to set initial relationship graphs when creating new NPCs
 
 # 1.0.2
 - API change update. Exposed Disposition hook

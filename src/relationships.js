@@ -138,10 +138,11 @@ export function pickListed(value, list) {
  * points added to the current value (or, with `set`, the value itself, as a greeting writes it), kept within 0-100.
  * Returns { list, changed: [to], rejected: ["to: field \"value\""] }.
  */
-export function applyRelationshipChanges(list, changes, { attitudes = [], types = [], resolve = (r) => r, self = '', disposition = null } = {}) {
+export function applyRelationshipChanges(list, changes, { attitudes = [], types = [], resolve = (r) => r, self = '', disposition = null, defaultType = '' } = {}) {
     const cur = (Array.isArray(list) ? list : []).map(r => ({ ...r }));
     const changed = [];
     const rejected = [];
+    const fallbackType = defaultType ? (pickListed(defaultType, types) || defaultType) : '';
     for (const c of changes || []) {
         const to = resolve(c.ref);
         if (!to || to === self) continue;
@@ -154,10 +155,11 @@ export function applyRelationshipChanges(list, changes, { attitudes = [], types 
         if (attitude === null) rejected.push(`${to}: attitude "${c.attitude}"`);
         if (c.attitude !== undefined && disposition) rejected.push(`${to}: attitude "${c.attitude}" (disposition mode)`);
         if (c.disposition !== undefined && points === undefined) rejected.push(`${to}: disposition "${c.disposition}"`);
-        if (at < 0 && !type) { if (type === undefined) rejected.push(`${to}: new relationship without a type`); continue; }
+        const effectiveType = type || (at < 0 ? fallbackType : '');
+        if (at < 0 && !effectiveType) { if (type === undefined) rejected.push(`${to}: new relationship without a type`); continue; }
         const r = at >= 0 ? cur[at] : { to, type: '', attitude: '', note: '' };
         let touched = false;
-        if (type) { r.type = type; touched = true; }
+        if (effectiveType && (at < 0 || type)) { r.type = effectiveType; touched = true; }
         if (attitude) { r.attitude = attitude; touched = true; }
         if (points !== undefined) {
             r.disposition = clampDisposition(disposition.set ? points : dispositionOf(r, disposition.start) + points);
@@ -169,6 +171,28 @@ export function applyRelationshipChanges(list, changes, { attitudes = [], types 
         changed.push(to);
     }
     return { list: cur, changed, rejected };
+}
+
+/**
+ * Starting relationships for a newly generated NPC: applies whatever the LLM wrote in `entry.relationships`
+ * (falling back to `defaultType`, "Stranger", if a new link omits a listed type) and ensures there is a
+ * connection to `user` and everyone in `sceneIds` (defaulting to Stranger + Neutral / start disposition)
+ * when the LLM did not specify one.
+ */
+export function initialRelationshipsForNewNpc(raw, { attitudes = [], types = [], resolve = (r) => r, self = '', disposition = null, defaultType = 'Stranger', sceneIds = [USER_REF] } = {}) {
+    const changes = normalizeRelationshipChanges(raw);
+    const rc = applyRelationshipChanges([], changes, { attitudes, types, resolve, self, disposition, defaultType });
+    const targets = [...new Set([USER_REF, ...(Array.isArray(sceneIds) ? sceneIds : [])])].filter(id => id && id !== self);
+    const type = pickListed(defaultType, types) || defaultType || 'Stranger';
+    const attitude = disposition ? '' : (pickListed('Neutral', attitudes) || '');
+    for (const to of targets) {
+        if (rc.list.some(r => r.to === to)) continue;
+        const base = { to, type, attitude, note: '' };
+        if (disposition) base.disposition = clampDisposition(disposition.start);
+        rc.list.push(base);
+        rc.changed.push(to);
+    }
+    return rc;
 }
 
 const PAIR_SEP = /\s*(?:<->|<>|↔|⇄)\s*/;

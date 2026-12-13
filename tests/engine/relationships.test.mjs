@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import {
     USER_REF, relationshipsForInstance, relationshipDrift, DISPOSITION_MIN, DISPOSITION_MAX, clampDisposition,
     parseDispositionLevels, dispositionLabel, dispositionOf, relationshipFeeling, normalizeRelationshipChanges,
-    resolveRelationshipTarget, pickListed, applyRelationshipChanges, parseRelationshipTypes, relationshipTypeNames,
-    reverseRelationshipType, mirrorRelationship,
+    resolveRelationshipTarget, pickListed, applyRelationshipChanges, initialRelationshipsForNewNpc,
+    parseRelationshipTypes, relationshipTypeNames, reverseRelationshipType, mirrorRelationship,
 } from '../../src/relationships.js';
 
 const TYPES = ['Friend', 'Employer <> Employee', 'Master <-> Apprentice', 'Rival'];
@@ -146,3 +146,41 @@ test('mirrorRelationship: the reverse entry once (never overwritten), paired typ
     assert.equal(r.list[0].type, 'Employee');
     assert.equal(mirrorRelationship(null, '', {}).added, false);
 });
+
+test('initialRelationshipsForNewNpc: defaults to Stranger toward user when LLM omits relationships', () => {
+    const types = ['Stranger', ...relationshipTypeNames(TYPES)];
+    const r = initialRelationshipsForNewNpc(undefined, { types, attitudes: ATT, self: 'aldric' });
+    assert.deepEqual(r.list, [{ to: 'user', type: 'Stranger', attitude: 'Neutral', note: '' }]);
+    const d = initialRelationshipsForNewNpc(undefined, { types, attitudes: ATT, self: 'aldric', disposition: { start: 50, set: false } });
+    assert.deepEqual(d.list, [{ to: 'user', type: 'Stranger', attitude: '', note: '', disposition: 50 }]);
+});
+
+test('initialRelationshipsForNewNpc: uses LLM-specified relationship, falls back to Stranger type if omitted, and adds Stranger user link when only NPC links given', () => {
+    const types = ['Stranger', ...relationshipTypeNames(TYPES)];
+    // Explicit user relationship from LLM
+    const explicit = initialRelationshipsForNewNpc({ user: { type: 'Friend', attitude: 'Likes', note: 'Old pal' } }, { types, attitudes: ATT, self: 'aldric' });
+    assert.deepEqual(explicit.list, [{ to: 'user', type: 'Friend', attitude: 'Likes', note: 'Old pal' }]);
+    // Attitude/note given without type -> falls back to Stranger instead of rejecting
+    const noType = initialRelationshipsForNewNpc({ user: { attitude: 'Dislikes', note: 'Suspicious' } }, { types, attitudes: ATT, self: 'aldric' });
+    assert.deepEqual(noType.list, [{ to: 'user', type: 'Stranger', attitude: 'Dislikes', note: 'Suspicious' }]);
+    // Only another NPC specified -> keeps that link and adds default Stranger link to user
+    const npcOnly = initialRelationshipsForNewNpc({ seraphina: { type: 'Master', attitude: 'Likes' } }, { types, attitudes: ATT, self: 'aldric' });
+    assert.deepEqual(npcOnly.list, [
+        { to: 'seraphina', type: 'Master', attitude: 'Likes', note: '' },
+        { to: 'user', type: 'Stranger', attitude: 'Neutral', note: '' },
+    ]);
+    // Disposition mode with delta
+    const dispDelta = initialRelationshipsForNewNpc({ user: { type: 'Rival', disposition: -15, note: 'Cold glare' } }, { types, attitudes: ATT, self: 'aldric', disposition: { start: 50, set: false } });
+    assert.deepEqual(dispDelta.list, [{ to: 'user', type: 'Rival', attitude: '', note: 'Cold glare', disposition: 35 }]);
+    // Scene members: connects to user AND every active NPC in the scene (skipping self, preserving LLM-specified links)
+    const sceneRels = initialRelationshipsForNewNpc(
+        { seraphina: { type: 'Master', attitude: 'Likes' } },
+        { types, attitudes: ATT, self: 'aldric', sceneIds: ['user', 'seraphina', 'bram', 'aldric'] },
+    );
+    assert.deepEqual(sceneRels.list, [
+        { to: 'seraphina', type: 'Master', attitude: 'Likes', note: '' },
+        { to: 'user', type: 'Stranger', attitude: 'Neutral', note: '' },
+        { to: 'bram', type: 'Stranger', attitude: 'Neutral', note: '' },
+    ]);
+});
+

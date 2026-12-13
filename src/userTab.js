@@ -3,7 +3,7 @@
 // You can hide people from the list; the hidden list is your data for this chat (ext.relationships.hidden on the
 // user scope), saved with the card's Save.
 
-import { USER_REF, api, avatarHtml, esc, feelsAboutYou, injectStyle, storedRels } from './host.js';
+import { USER_REF, api, avatarHtml, esc, feelsAboutYou, injectStyle, lib, storedRels } from './host.js';
 import { dispositionBarHtml } from './dispositionBar.js';
 import { openRelationshipView } from './relationshipView.js';
 import { relationshipFeeling } from './relationships.js';
@@ -30,26 +30,34 @@ export function renderUserTab(host, { data }) {
     const st = { showHidden: false };
     const draw = () => {
         const scene = api.getChatScene();
-        const relToYou = (inst) => storedRels(inst).find(r => r?.to === USER_REF) || null;
-        const people = Object.values(scene?.instances || {}).filter(i => feelsAboutYou(i, relToYou(i)))
-            .sort((a, b) => (scene.active.includes(b.id) - scene.active.includes(a.id)) || a.name.localeCompare(b.name));
+        const instances = scene?.instances || {};
+        const active = scene?.active || [];
+        const relToYou = (card) => storedRels(card).find(r => r?.to === USER_REF) || null;
+        const instPeople = Object.values(instances)
+            .filter(i => feelsAboutYou(i, relToYou(i)))
+            .map(i => ({ card: i, id: i.id, name: i.name, status: active.includes(i.id) ? 0 : 1, statusLabel: active.includes(i.id) ? 'in scene' : 'off-scene' }));
+        const libPeople = Object.entries(lib() || {})
+            .filter(([id, t]) => !instances[id] && t && !t.auto && relToYou(t))
+            .map(([id, t]) => ({ card: t, id, name: t.name || id, status: 2, statusLabel: 'not met yet' }));
+        const people = [...instPeople, ...libPeople]
+            .sort((a, b) => (a.status - b.status) || a.name.localeCompare(b.name));
         const head = `<div class="npcbr-met-head">
-            <small class="npcb-dim">Mirrored from NPCs — how everyone you have met feels about you.</small>
+            <small class="npcb-dim">Mirrored from NPCs — how others feel about you.</small>
             ${people.length ? '<div class="menu_button npcbr-met-web" title="Open Relationship Web / Tree centered on you"><i class="fa-solid fa-diagram-project"></i> Web / Tree</div>' : ''}
         </div>`;
         if (!people.length) {
-            host.html(`<div class="npcbr-met">${head}<div class="npcb-empty">You have not met anyone in this chat yet.</div></div>`);
+            host.html(`<div class="npcbr-met">${head}<div class="npcb-empty">No one has a relationship with you yet.</div></div>`);
             return;
         }
         const disp = dispositionConfig();
-        const row = (inst, hidden) => {
-            const rel = relToYou(inst);
+        const row = (entry, hidden) => {
+            const rel = relToYou(entry.card);
             const feel = disp
                 ? dispositionBarHtml(rel, disp)
                 : `<span>${esc(rel ? relationshipFeeling(rel, null) || '—' : 'No relationship yet')}</span>`;
-            return `<div class="npcbr-met-row${hidden ? ' npcbr-hidden' : ''}" data-id="${esc(inst.id)}">
-                ${avatarHtml(inst, inst.name, 'npcb-ava-sm')}
-                <div class="npcbr-met-who" title="Open Web / Tree centered on ${esc(inst.name)}"><b>${esc(inst.name)}</b><small class="npcb-dim">${esc([rel?.type, scene.active.includes(inst.id) ? 'in scene' : 'off-scene'].filter(Boolean).join(' · '))}</small></div>
+            return `<div class="npcbr-met-row${hidden ? ' npcbr-hidden' : ''}" data-id="${esc(entry.id)}">
+                ${avatarHtml(entry.card, entry.name, 'npcb-ava-sm')}
+                <div class="npcbr-met-who" title="Open Web / Tree centered on ${esc(entry.name)}"><b>${esc(entry.name)}</b><small class="npcb-dim">${esc([rel?.type, entry.statusLabel].filter(Boolean).join(' · '))}</small></div>
                 <div class="npcbr-met-feel">${feel}${rel?.note ? `<span class="npcbr-met-note">${esc(rel.note)}</span>` : ''}</div>
                 <div class="menu_button npcbr-met-btn npcbr-met-hide" title="${hidden ? 'Show in the list again' : 'Hide from this list'}"><i class="fa-solid ${hidden ? 'fa-eye' : 'fa-eye-slash'}"></i></div>
             </div>`;

@@ -83,3 +83,29 @@ test('buildFullRelationshipWeb: traverses full web, keeps both directions as dua
         assert.ok(Number.isFinite(n.y) && n.y >= 0 && n.y <= 560, n.id);
     }
 });
+
+test('buildFullRelationshipWeb traverses deep chains through uninstanced targets not in initial allIds', () => {
+    const world = {
+        a: [{ to: 'b', attitude: 'Warm' }],
+        b: [{ to: 'c', attitude: 'Fond' }],
+        c: [{ to: 'd', attitude: 'Hostile' }],
+        d: [{ to: 'a', attitude: 'Wary' }],
+    };
+    const g = buildFullRelationshipWeb('a', { allIds: ['a'], relsOf: id => world[id] || [] });
+    assert.deepEqual(g.nodes.map(n => n.id).sort(), ['a', 'b', 'c', 'd']);
+    assert.equal(g.edges.length, 4);
+});
+
+test('layoutForceWeb recovers cleanly when existing positions contain NaN or Infinity', () => {
+    const family = {
+        a: [{ to: 'b', attitude: 'Warm' }],
+        b: [{ to: 'a', attitude: 'Warm' }],
+    };
+    const g = buildFullRelationshipWeb('a', { allIds: ['a', 'b'], relsOf: id => family[id] || [] });
+    const bad = new Map([['a', { x: NaN, y: Infinity }], ['b', { x: 200, y: 200 }]]);
+    const laid = layoutForceWeb(g, { w: 900, h: 560, existing: bad });
+    for (const n of laid.nodes) {
+        assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y), n.id);
+    }
+});
+

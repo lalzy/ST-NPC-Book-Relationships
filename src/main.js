@@ -6,7 +6,7 @@ import { EXT_ID, USER_REF, api, clone, ctx, feelsAboutYou, indent, lib, relsOf, 
 import { chatPeople, libraryPeople, whoInChat, whoInLibrary } from './people.js';
 import { cleanRelationships, mountRelationships } from './relationshipEditor.js';
 import { openRelationshipView } from './relationshipView.js';
-import { applyRelationshipChanges, dispositionOf, mirrorRelationship, normalizeRelationshipChanges, relationshipFeeling, relationshipTypeNames, relationshipsForInstance, resolveRelationshipTarget } from './relationships.js';
+import { applyRelationshipChanges, dispositionOf, initialRelationshipsForNewNpc, mirrorRelationship, normalizeRelationshipChanges, relationshipFeeling, relationshipTypeNames, relationshipsForInstance, resolveRelationshipTarget } from './relationships.js';
 import { activeRule, dispositionConfig, mountSettings, settings } from './settings.js';
 import { dispositionBarHtml } from './dispositionBar.js';
 import { renderUserTab } from './userTab.js';
@@ -101,11 +101,39 @@ export async function register() {
 
         // The AI's changes: {"relationships": {"user": {...}, "bram": {...}}} on a character's entry.
         // In disposition mode the AI's "disposition" is points to add; a greeting's is the value itself.
-        onTrackerEntry({ kind, source, entry, data, instance, scene }) {
+        // All chat-generated relationships (including new NPCs' initial links) live strictly on scene.instances
+        // (chat metadata), never on the global Library template, so rewind / swipe / regeneration rolls them back cleanly.
+        onTrackerEntry({ kind, source, entry, data, isNew, instance, scene }) {
             const s = settings();
-            if (kind !== 'char' || !s.track || !entry.relationships) return undefined;
+            if (kind !== 'char' || !s.track) return undefined;
             const people = { ...lib(), ...(scene?.instances || {}) };
             const disp = dispositionConfig();
+            if (isNew && source === 'tracker') {
+                const active = scene?.active || [];
+                const rc = initialRelationshipsForNewNpc(entry?.relationships, {
+                    attitudes: s.attitudes, types: relationshipTypeNames(s.relationshipTypes), self: instance.id,
+                    disposition: disp && { start: disp.start, set: false },
+                    resolve: (ref) => resolveRelationshipTarget(ref, people, ctx().name1),
+                    sceneIds: [USER_REF, ...active],
+                });
+                if (rc.rejected.length) console.info(`[NPC Book — Relationships] ${instance.name}: ignored`, rc.rejected);
+                const list = relationshipsForInstance(rc.list);
+                // Give other active NPCs in the scene the reverse link (Stranger or paired type) if they lack one.
+                for (const oid of active) {
+                    if (!oid || oid === instance.id) continue;
+                    const other = scene?.instances?.[oid];
+                    if (!other) continue;
+                    const rel = list.find(r => r.to === oid);
+                    if (!rel) continue;
+                    const mirrored = mirrorRelationship(storedRels(other), instance.id, rel, s.relationshipTypes);
+                    if (mirrored.added) {
+                        other.ext = other.ext || {};
+                        other.ext[EXT_ID] = { ...(other.ext[EXT_ID] || {}), list: mirrored.list };
+                    }
+                }
+                return { ...(data || {}), list };
+            }
+            if (!entry.relationships) return undefined;
             const rc = applyRelationshipChanges(relsOf(data, instance), normalizeRelationshipChanges(entry.relationships), {
                 attitudes: s.attitudes, types: relationshipTypeNames(s.relationshipTypes), self: instance.id,
                 disposition: disp && { start: disp.start, set: source === 'greeting' },
@@ -138,6 +166,17 @@ export async function register() {
                 .replaceAll('[[REL_TYPES]]', relationshipTypeNames(s.relationshipTypes).join(', '))
                 .replaceAll('[[ATTITUDES]]', (s.attitudes || []).join(', '))
                 .replaceAll('[[DISPOSITIONS]]', dispositionNames());
+        },
+        // Add "relationships" into NPC Book's "new": true example JSON so the LLM sees it in the schema it copies.
+        transformInstructions(text) {
+            const s = settings();
+            if (!s.track || typeof text !== 'string') return text;
+            const disp = dispositionConfig();
+            const exRel = disp
+                ? '"relationships": {"user": {"type": "Stranger", "disposition": 0, "note": "Just met."}}'
+                : '"relationships": {"user": {"type": "Stranger", "attitude": "Neutral", "note": "Just met."}}';
+            return text.replace(/(\{[^\n]*"new"\s*:\s*true[^\n]*)\}/, (m, head) =>
+                /"relationships"\s*:/.test(head) ? m : `${head}, ${exRel}}`);
         },
         placeholders: {
             REL_TYPES: () => relationshipTypeNames(settings().relationshipTypes).join(', '),

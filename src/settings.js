@@ -7,6 +7,7 @@ export const MODULE = 'npc_book_relationships';
 
 export const DEFAULT_RULE = `Relationships:
 - When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"type": "Friend", "attitude": "Friendly", "note": "Saved her from the bandit."}}}.
+- For EVERY new character ("new": true), ALWAYS include "relationships" with how they relate to [[USER]] and any other character in the scene they know (default "type": "Stranger" if they have just met), e.g. "relationships": {"user": {"type": "Stranger", "attitude": "Neutral", "note": "Just met."}}.
 - Use "user" for [[USER]] and the id for anyone else. Give "type" only for a new or changed bond; "note" is one short line.
 - "type" is one of: [[REL_TYPES]]
 - "attitude" is one of: [[ATTITUDES]]
@@ -14,17 +15,50 @@ export const DEFAULT_RULE = `Relationships:
 
 export const DEFAULT_DISPOSITION_RULE = `Relationships:
 - When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"disposition": -5, "note": "Mocked her dress."}}}.
+- For EVERY new character ("new": true), ALWAYS include "relationships" with how they relate to [[USER]] and any other character in the scene they know (default "type": "Stranger" if they have just met), e.g. "relationships": {"user": {"type": "Stranger", "disposition": 0, "note": "Just met."}}.
 - "disposition" is the points the reply moved their feelings by: negative when it hurt them, positive when it pleased them. Small moments are -5 to +5, big ones up to -20 or +20. It is added to their current disposition (0 to 100).
 - How they feel now is shown as disposition="..." on each relationship. From worst to best: [[DISPOSITIONS]].
 - Use "user" for [[USER]] and the id for anyone else. Give "type" only for a new or changed bond; "note" is one short line.
 - "type" is one of: [[REL_TYPES]]
 - Use these exact words. Anything else is ignored.`;
 
-/** The first relationship rule (free-text types): copies that still hold it exactly move to the current one. */
-const DEFAULT_RULE_V1 = `Relationships:
+/** Earlier default rules: copies that still hold them unchanged move to the current ones. */
+const OLD_RULES = [
+    `Relationships:
 - When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"attitude": "Friendly", "note": "Saved her from the bandit."}}}.
 - Use "user" for [[USER]] and the id for anyone else. Give "type" (friend, sister, rival, employer...) only for a new or changed bond; "note" is one short line.
-- "attitude" is one of: [[ATTITUDES]]`;
+- "attitude" is one of: [[ATTITUDES]]`,
+    `Relationships:
+- When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"type": "Friend", "attitude": "Friendly", "note": "Saved her from the bandit."}}}.
+- Use "user" for [[USER]] and the id for anyone else. Give "type" only for a new or changed bond; "note" is one short line.
+- "type" is one of: [[REL_TYPES]]
+- "attitude" is one of: [[ATTITUDES]]
+- Use these exact words. Anything else is ignored.`,
+    `Relationships:
+- When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"type": "Friend", "attitude": "Friendly", "note": "Saved her from the bandit."}}}.
+- For a new character ("new": true), include "relationships" with how they relate to [[USER]] (and any other character they already know), e.g. "type": "Stranger" if they have just met.
+- Use "user" for [[USER]] and the id for anyone else. Give "type" only for a new or changed bond; "note" is one short line.
+- "type" is one of: [[REL_TYPES]]
+- "attitude" is one of: [[ATTITUDES]]
+- Use these exact words. Anything else is ignored.`,
+].map(r => r.trim());
+const OLD_DISPOSITION_RULES = [
+    `Relationships:
+- When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"disposition": -5, "note": "Mocked her dress."}}}.
+- "disposition" is the points the reply moved their feelings by: negative when it hurt them, positive when it pleased them. Small moments are -5 to +5, big ones up to -20 or +20. It is added to their current disposition (0 to 100).
+- How they feel now is shown as disposition="..." on each relationship. From worst to best: [[DISPOSITIONS]].
+- Use "user" for [[USER]] and the id for anyone else. Give "type" only for a new or changed bond; "note" is one short line.
+- "type" is one of: [[REL_TYPES]]
+- Use these exact words. Anything else is ignored.`,
+    `Relationships:
+- When your reply changes how a character feels about someone ([[USER]] or another character), or they form a new bond, add "relationships" to that character's entry with only what changed, e.g. {"id": "...", "relationships": {"user": {"disposition": -5, "note": "Mocked her dress."}}}.
+- For a new character ("new": true), include "relationships" with how they relate to [[USER]] (and any other character they already know), e.g. "type": "Stranger" if they have just met.
+- "disposition" is the points the reply moved their feelings by: negative when it hurt them, positive when it pleased them. Small moments are -5 to +5, big ones up to -20 or +20. It is added to their current disposition (0 to 100).
+- How they feel now is shown as disposition="..." on each relationship. From worst to best: [[DISPOSITIONS]].
+- Use "user" for [[USER]] and the id for anyone else. Give "type" only for a new or changed bond; "note" is one short line.
+- "type" is one of: [[REL_TYPES]]
+- Use these exact words. Anything else is ignored.`,
+].map(r => r.trim());
 const TYPES_V1 = ['Stranger', 'Acquaintance', 'Friend', 'Close friend', 'Lover', 'Spouse', 'Family', 'Sibling', 'Parent', 'Child', 'Mentor', 'Student', 'Employer', 'Employee', 'Colleague', 'Rival', 'Enemy'];
 
 const DEFAULTS = {
@@ -55,7 +89,8 @@ export function settings() {
     const s = es[MODULE];
     for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) s[k] = structuredClone(v);
     if (JSON.stringify(s.relationshipTypes) === JSON.stringify(TYPES_V1)) s.relationshipTypes = structuredClone(DEFAULTS.relationshipTypes);
-    if (typeof s.rule === 'string' && s.rule.trim() === DEFAULT_RULE_V1.trim()) s.rule = DEFAULT_RULE;
+    if (typeof s.rule === 'string' && OLD_RULES.includes(s.rule.trim())) s.rule = DEFAULT_RULE;
+    if (typeof s.dispositionRule === 'string' && OLD_DISPOSITION_RULES.includes(s.dispositionRule.trim())) s.dispositionRule = DEFAULT_DISPOSITION_RULE;
     return s;
 }
 
