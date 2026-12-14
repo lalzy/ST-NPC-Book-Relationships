@@ -503,6 +503,12 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
     const buildWebSvg = (L) => `<svg class="npcb-rw-svg" viewBox="0 0 ${L.w} ${L.h}">${buildWebSvgInner(L)}</svg>`;
 
     const renderInspectorHtml = (L) => {
+        const poss = (name) => (name === 'You' ? 'your' : (String(name || '').endsWith('s') ? `${name}'` : `${name}'s`));
+        const relSentence = (fromName, toName, type) => {
+            if (!type) return `${fromName} → ${toName}`;
+            const verb = toName === 'You' ? 'are' : 'is';
+            return `${toName} ${verb} ${poss(fromName)} ${type}`;
+        };
         if (st.selectedEdge) {
             const e = L.edges.find(x => x.from === st.selectedEdge.from && x.to === st.selectedEdge.to);
             if (e) {
@@ -512,9 +518,9 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
                     const col = colorOf(rel);
                     const dv = dispVal(rel);
                     return `<div class="npcb-rw-insp-row" style="border-left:3px solid ${col};cursor:default">
-                        <b>${esc(fromP.name)} → ${esc(toP.name)}</b>
+                        <b>${esc(relSentence(fromP.name, toP.name, rel.type))}</b>
                         <div class="npcb-rw-insp-line">
-                            <span class="npcb-rv-pill">${esc(rel.type || '—')}</span>
+                            <span class="npcb-dim">${esc(fromP.name)} feels:</span>
                             <span style="font-weight:700;color:${col}">${esc(feelingText(rel))}</span>
                         </div>
                         ${disp ? `<div class="npcb-rt-track"><div class="npcb-rt-fill" style="width:${dv}%;background:${col}"></div></div>` : ''}
@@ -525,8 +531,8 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
                     <b>Link details</b>
                     <div class="menu_button npcb-rw-clear-edge" style="width:auto;margin:0;padding:2px 7px;font-size:.8em">Back</div>
                 </div>
-                ${card(a, b, e)}
-                ${rev ? card(b, a, rev) : `<small class="npcb-dim">One-way link (${esc(b.name)} has no recorded opinion back).</small>`}`;
+                ${card(a, b, e.rel)}
+                ${rev ? card(b, a, rev.rel) : `<small class="npcb-dim">One-way link (${esc(b.name)} has no recorded opinion back).</small>`}`;
             }
         }
 
@@ -551,8 +557,8 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
             const asym = outE && inE && (disp ? Math.abs(dispVal(outE.rel) - dispVal(inE.rel)) >= 15 : feeling(outE.rel) !== feeling(inE.rel));
             return `<div class="npcb-rw-insp-row npcb-rw-pick" data-id="${esc(oid)}">
                 <div class="npcb-rw-insp-line"><b>${esc(other.name)}</b>${asym ? '<span class="npcb-rv-pill asym">Asymmetric</span>' : ''}</div>
-                ${outE ? `<div class="npcb-rw-insp-line"><span class="npcb-dim">${esc(p.name)} → ${esc(other.name)}${outE.rel.type ? ` (${esc(outE.rel.type)})` : ''}</span><span style="font-weight:600;color:${colorOf(outE.rel)}">${esc(feelingText(outE.rel))}</span></div>` : ''}
-                ${inE ? `<div class="npcb-rw-insp-line"><span class="npcb-dim">${esc(other.name)} → ${esc(p.name)}${inE.rel.type ? ` (${esc(inE.rel.type)})` : ''}</span><span style="font-weight:600;color:${colorOf(inE.rel)}">${esc(feelingText(inE.rel))}</span></div>` : ''}
+                ${outE ? `<div class="npcb-rw-insp-line"><span class="npcb-dim">${esc(relSentence(p.name, other.name, outE.rel.type))}</span><span style="font-weight:600;color:${colorOf(outE.rel)}">${esc(feelingText(outE.rel))}</span></div>` : ''}
+                ${inE ? `<div class="npcb-rw-insp-line"><span class="npcb-dim">${esc(relSentence(other.name, p.name, inE.rel.type))}</span><span style="font-weight:600;color:${colorOf(inE.rel)}">${esc(feelingText(inE.rel))}</span></div>` : ''}
             </div>`;
         }).join('') : '<div class="npcb-empty">No links for this person.</div>'}`;
     };
@@ -621,7 +627,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
                 <span>${disp ? 'Disposition' : 'Attitude'}:</span>
                 ${feelings.map(a => `<span><span class="npcb-dot" style="background:${attitudeColor(a, feelings)}"></span> ${esc(a)}</span>`).join('')}
                 <span style="flex:1"></span>
-                <span>${st.layout === 'web' ? 'Dual curved arrows = two-way feelings (arrow color = sender)' : 'Click Focus → to re-center'}</span>
+                <span>${st.layout === 'web' ? 'A → [Type] → B means B is A\'s [Type] (color = how A feels toward B)' : 'Click Focus → to re-center'}</span>
             </div>`);
     };
 

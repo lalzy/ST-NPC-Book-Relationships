@@ -14,6 +14,7 @@ const EDITOR_STYLE = `
 .npcb-rel-who b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .npcb-rel-row .text_pole{margin:0}
 .npcb-rel-type{flex:1 1 110px;min-width:90px}
+.npcb-rel-cue{font-size:.82em;opacity:.75;white-space:nowrap}
 .npcb-rel-att{flex:0 1 120px;min-width:100px}
 .npcb-rel-disp{display:flex;align-items:center;gap:6px;flex:0 1 170px;min-width:150px}
 .npcb-rel-disp input{width:4.5em;flex:0 0 auto}
@@ -34,15 +35,18 @@ const EDITOR_STYLE = `
  * Mount the editor. `list` is mutated in place (a draft the caller saves). Rows may carry `mirror: true`
  * ("both directions"), which the caller applies on save and strips.
  *   self      the owner's id (never offered as a target)
+ *   selfName  the owner's display name (used to phrase "Target is Owner's [type]")
  *   who(to)   → { name, sub, card } for a row's person (card = what avatarHtml shows)
  *   people()  → [{ group, id, name, sub, card }] everyone who can be added (existing targets are filtered out here)
  *   chat      true in the in-chat card: shows how each relationship drifted in this chat
  *   onChange  called after every change (e.g. to update a tab count)
  *   onWeb     when given, an icon button opens the relationship web/tree view
  */
-export function mountRelationships(host, list, { self = '', who, people, chat = false, onChange, onWeb } = {}) {
+export function mountRelationships(host, list, { self = '', selfName = '', who, people, chat = false, onChange, onWeb } = {}) {
     injectStyle('npcb_rel_style', EDITOR_STYLE);
     const st = { picking: false, q: '' };
+    const owner = String(selfName || '').trim() || 'this character';
+    const ownerPoss = owner.endsWith('s') ? `${owner}'` : `${owner}'s`;
     const attitudes = () => settings().attitudes || [];
     const changed = () => onChange?.(list);
     // Type and attitude are picked from the settings lists; a value from before the lists existed stays selectable.
@@ -59,7 +63,13 @@ export function mountRelationships(host, list, { self = '', who, people, chat = 
         if (!cur) all.unshift('');
         return all.map(x => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x || '—')}</option>`).join('');
     };
-    const mirrorTitle = (name, type) => `Link: ${name} gets ${type ? `"${reverseRelationshipType(type, settings().relationshipTypes)}"` : 'the reverse relationship'} back (on Save)`;
+    const mirrorTitle = (name, type) => {
+        const rev = type ? reverseRelationshipType(type, settings().relationshipTypes) : '';
+        const namePoss = name.endsWith('s') ? `${name}'` : `${name}'s`;
+        return rev
+            ? `Link both ways: also set on ${name}'s card ("${owner} is ${namePoss} ${rev}") on Save`
+            : `Link both ways: also add the reverse relationship on ${name}'s card (on Save)`;
+    };
     const rowHtml = (r, i) => {
         const p = who(r.to) || { name: r.to, sub: r.to };
         const drift = chat ? relationshipDrift(r) : '';
@@ -67,12 +77,15 @@ export function mountRelationships(host, list, { self = '', who, people, chat = 
         const disp = dispositionConfig();
         const startFeeling = chat && drift === 'changed' ? (disp ? `${relationshipFeeling(r.origin, disp)} (${dispositionOf(r.origin, disp.start)})` : r.origin.attitude) : '';
         const was = chat && drift === 'changed' ? `Started as: ${[r.origin.type, startFeeling].filter(Boolean).join(' · ') || '—'}${r.origin.note ? ` — ${r.origin.note}` : ''}` : '';
+        const isAre = r.to === USER_REF && p.name === 'You' ? 'are' : 'is';
         const feeling = disp
-            ? `<div class="npcb-rel-disp" title="Disposition, 0 (worst) to 100 (best)"><input type="number" min="0" max="100" step="1" class="text_pole npcb-rel-dispval" value="${dispositionOf(r, disp.start)}" aria-label="Disposition"><small class="npcb-dim npcb-rel-displabel">${esc(relationshipFeeling(r, disp))}</small></div>`
-            : `<select class="text_pole npcb-rel-att" aria-label="Attitude">${attOptions(r.attitude || '')}</select>`;
+            ? `<div class="npcb-rel-disp" title="How ${esc(owner)} feels toward ${esc(p.name)} (0 worst to 100 best)"><input type="number" min="0" max="100" step="1" class="text_pole npcb-rel-dispval" value="${dispositionOf(r, disp.start)}" aria-label="Disposition"><small class="npcb-dim npcb-rel-displabel">${esc(relationshipFeeling(r, disp))}</small></div>`
+            : `<select class="text_pole npcb-rel-att" aria-label="Attitude" title="How ${esc(owner)} feels toward ${esc(p.name)}">${attOptions(r.attitude || '')}</select>`;
         return `<div class="npcb-rel-row" data-i="${i}">
             <div class="npcb-rel-who">${avatarHtml(p.card, p.name, 'npcb-ava-sm')}<div style="min-width:0"><b>${esc(p.name)}</b><br><small class="npcb-dim">${esc(p.sub || '')}</small></div>${badge ? `<span class="npcb-rel-badge">${esc(badge)}</span>` : ''}</div>
-            <select class="text_pole npcb-rel-type" aria-label="Relationship type">${listOptions(types(), r.type || '')}</select>
+            <span class="npcb-rel-cue">${isAre} ${esc(ownerPoss)}</span>
+            <select class="text_pole npcb-rel-type" aria-label="Who ${esc(p.name)} is to ${esc(owner)}" title="Who ${esc(p.name)} is to ${esc(owner)}">${listOptions(types(), r.type || '')}</select>
+            <span class="npcb-rel-cue">· ${esc(owner)} feels</span>
             ${feeling}
             <input class="text_pole npcb-rel-note" value="${esc(r.note || '')}" placeholder="note (optional, sent to the LLM)" aria-label="Note">
             ${r.to !== USER_REF ? `<div class="menu_button npcb-rel-btn npcb-rel-mirror ${r.mirror ? 'on' : ''}" title="${esc(mirrorTitle(p.name, r.type))}"><i class="fa-solid fa-right-left"></i></div>` : ''}

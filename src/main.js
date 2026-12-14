@@ -60,9 +60,11 @@ export async function register() {
                 if (!Array.isArray(data.list)) data.list = clone(relsOf(null, template));
                 const chat = scope === 'instance';
                 const scene = chat ? api.getChatScene() : null;
-                host.html(`<small class="npcb-dim">${chat ? 'This chat\'s copy. The Library card is not touched.' : 'Starting relationships. Each new chat copies them; the chat\'s copy changes from there.'}</small><div class="npcbr-host"></div>`);
+                const selfName = String(template?.name || '').trim() || 'this character';
+                host.html(`<small class="npcb-dim">${chat ? `This chat's copy (Library card untouched). Each row sets who that person is to ${selfName} and how ${selfName} feels about them.` : `Starting relationships. Each row sets who that person is to ${selfName} and how ${selfName} feels about them.`}</small><div class="npcbr-host"></div>`);
                 mountRelationships(host.find('.npcbr-host'), data.list, {
                     self: id,
+                    selfName,
                     chat,
                     who: chat ? (to) => whoInChat(scene, to) : whoInLibrary,
                     people: chat ? () => chatPeople(scene, id) : () => libraryPeople(id),
