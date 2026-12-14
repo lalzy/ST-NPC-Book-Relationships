@@ -5,7 +5,7 @@
 
 import { USER_REF, api, avatarHtml, closePopovers, ctx, esc, injectStyle, lib, openCard, openInstanceEditor, personaAvatar, storedRels } from './host.js';
 import { attitudeColor, buildFullRelationshipWeb, layoutForceWeb } from './relationshipGraph.js';
-import { dispositionOf, relationshipDrift, relationshipFeeling, relationshipTypeNames } from './relationships.js';
+import { dispositionOf, relationshipDrift, relationshipFeeling, relationshipTypeNames, reverseRelationshipType } from './relationships.js';
 import { dispositionConfig, feelingNames, save, settings } from './settings.js';
 
 const VIEW_STYLE = `
@@ -461,7 +461,8 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
 
             const showLbl = st.showLabels ? !dimmed : (isThis || active);
             if (showLbl) {
-                const txt = e.rel.type || feeling(e.rel) || '—';
+                const asSender = e.rel.type ? reverseRelationshipType(e.rel.type, s.relationshipTypes) : '';
+                const txt = asSender || feeling(e.rel) || '—';
                 const w = Math.max(54, txt.length * 6.6 + 16);
                 labelsSvg += `<g class="npcb-rw-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}" transform="translate(${mx}, ${my})" opacity="${isThis ? 1 : 0.94}">
                     <rect x="${-w / 2}" y="-10" width="${w}" height="20" rx="10" fill="var(--SmartThemeBlurTintColor,#1b1d23)" stroke="${col}" stroke-width="${isThis ? 1.8 : 1.1}"></rect>
@@ -506,8 +507,9 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
         const poss = (name) => (name === 'You' ? 'your' : (String(name || '').endsWith('s') ? `${name}'` : `${name}'s`));
         const relSentence = (fromName, toName, type) => {
             if (!type) return `${fromName} → ${toName}`;
-            const verb = toName === 'You' ? 'are' : 'is';
-            return `${toName} ${verb} ${poss(fromName)} ${type}`;
+            const roleOfFrom = reverseRelationshipType(type, s.relationshipTypes);
+            const verb = fromName === 'You' ? 'are' : 'is';
+            return `${fromName} ${verb} ${poss(toName)} ${roleOfFrom}`;
         };
         if (st.selectedEdge) {
             const e = L.edges.find(x => x.from === st.selectedEdge.from && x.to === st.selectedEdge.to);
@@ -627,7 +629,7 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
                 <span>${disp ? 'Disposition' : 'Attitude'}:</span>
                 ${feelings.map(a => `<span><span class="npcb-dot" style="background:${attitudeColor(a, feelings)}"></span> ${esc(a)}</span>`).join('')}
                 <span style="flex:1"></span>
-                <span>${st.layout === 'web' ? 'A → [Type] → B means B is A\'s [Type] (color = how A feels toward B)' : 'Click Focus → to re-center'}</span>
+                <span>${st.layout === 'web' ? 'A → [Type] → B means A is B\'s [Type] (color = how A feels toward B)' : 'Click Focus → to re-center'}</span>
             </div>`);
     };
 
