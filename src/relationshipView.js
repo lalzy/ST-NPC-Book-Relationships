@@ -461,8 +461,8 @@ export async function openRelationshipView({ root, rootRels, mode = 'chat' }) {
 
             const showLbl = st.showLabels ? !dimmed : (isThis || active);
             if (showLbl) {
-                const txt = disp ? `${feeling(e.rel)} ${dispVal(e.rel)}` : (feeling(e.rel) || e.rel.type || '—');
-                const w = Math.max(60, txt.length * 6.4 + 14);
+                const txt = e.rel.type || feeling(e.rel) || '—';
+                const w = Math.max(54, txt.length * 6.6 + 16);
                 labelsSvg += `<g class="npcb-rw-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}" transform="translate(${mx}, ${my})" opacity="${isThis ? 1 : 0.94}">
                     <rect x="${-w / 2}" y="-10" width="${w}" height="20" rx="10" fill="var(--SmartThemeBlurTintColor,#1b1d23)" stroke="${col}" stroke-width="${isThis ? 1.8 : 1.1}"></rect>
                     <text x="0" y="3.5" text-anchor="middle" font-size="11" font-weight="600" fill="${col}">${esc(txt)}</text>
