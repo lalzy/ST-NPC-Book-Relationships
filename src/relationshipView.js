@@ -116,8 +116,9 @@ function makeSource(mode, root, rootRels) {
         const set = new Set([USER_REF]);
         if (root) set.add(root);
         if (scene) {
+            // In chat mode, seed strictly from this chat's instances so unrelated Library cards from other
+            // scenarios are never pulled in; uninstanced people linked by this chat's cast are still traversed via relsOf().
             for (const id of Object.keys(scene.instances || {})) set.add(id);
-            for (const [id, t] of Object.entries(lib() || {})) if (t && !t.auto) set.add(id);
         } else {
             for (const id of Object.keys(lib() || {})) set.add(id);
         }

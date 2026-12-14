@@ -100,8 +100,19 @@ export function normalizeRelationshipChanges(raw) {
         if (c.attitude === undefined && v.feeling !== undefined) c.attitude = String(v.feeling).trim();
         out.push(c);
     };
-    if (Array.isArray(raw)) for (const v of raw) one(v?.to ?? v?.id ?? v?.name, v);
-    else if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) one(k, v);
+    if (Array.isArray(raw)) {
+        for (const v of raw) {
+            const ref = v?.to ?? v?.id ?? v?.name;
+            if (ref !== undefined) { one(ref, v); continue; }
+            if (v && typeof v === 'object' && !Array.isArray(v)) {
+                for (const [k, val] of Object.entries(v)) {
+                    if (val === null || val === false || (val && typeof val === 'object' && !Array.isArray(val))) one(k, val);
+                }
+            }
+        }
+    } else if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) one(k, v);
+    }
     return out;
 }
 

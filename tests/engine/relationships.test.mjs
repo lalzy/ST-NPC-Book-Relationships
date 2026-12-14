@@ -68,6 +68,9 @@ test('normalizeRelationshipChanges: object or list; strings are attitudes; null 
     assert.deepEqual(normalizeRelationshipChanges([{ to: 'a', disposition: '+5' }, { id: 'b', disposition: -3 }, { name: 'c', disposition: 'lots' }, { left: true, to: 'd' }, { note: 'no ref' }]), [
         { ref: 'a', disposition: 5 }, { ref: 'b', disposition: -3 }, { ref: 'c', disposition: NaN }, { ref: 'd', remove: true },
     ]);
+    assert.deepEqual(normalizeRelationshipChanges([{ user: { type: 'Friend', attitude: 'Likes' } }, { bram: { disposition: 5 } }]), [
+        { ref: 'user', type: 'Friend', attitude: 'Likes' }, { ref: 'bram', disposition: 5 },
+    ]);
     assert.deepEqual(normalizeRelationshipChanges('junk'), []);
 });
 

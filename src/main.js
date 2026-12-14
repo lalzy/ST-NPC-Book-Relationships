@@ -173,8 +173,8 @@ export async function register() {
             if (!s.track || typeof text !== 'string') return text;
             const disp = dispositionConfig();
             const exRel = disp
-                ? '"relationships": {"user": {"type": "Stranger", "disposition": 0, "note": "Just met."}}'
-                : '"relationships": {"user": {"type": "Stranger", "attitude": "Neutral", "note": "Just met."}}';
+                ? '"relationships": [{"to": "user", "type": "Stranger", "disposition": 0, "note": "Just met."}]'
+                : '"relationships": [{"to": "user", "type": "Stranger", "attitude": "Neutral", "note": "Just met."}]';
             return text.replace(/(\{[^\n]*"new"\s*:\s*true[^\n]*)\}/, (m, head) =>
                 /"relationships"\s*:/.test(head) ? m : `${head}, ${exRel}}`);
         },
